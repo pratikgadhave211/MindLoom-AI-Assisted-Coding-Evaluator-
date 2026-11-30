@@ -1,5 +1,4 @@
 import json
-import os
 import secrets
 import asyncio
 import codecs
@@ -7,15 +6,24 @@ from uuid import UUID
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from dotenv import dotenv_values
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
+from starlette.requests import HTTPConnection
 
 from .attempts import AttemptManager
-from .sanity import check_prompt
+from .auth.routes import router as auth_router
+from .auth.sessions import current_user, owns_attempt
+from .auth.settings import settings as auth_settings
+from .auth.tokens import valid_access
+from .config import load_config
+from .database.challenges import list_challenges
+from .middleware.auth import make_auth_middleware
+from .runtime.sanity import check_prompt
 from .terminal import Terminal
+
+SESSION_CHECK_INTERVAL = 5  # Seconds between checks while a terminal is connected.
 
 
 class Prompt(BaseModel):
@@ -37,6 +45,12 @@ class AttemptRequest(BaseModel):
     challenge_id: str | None = None
 
 
+class ApprovalDecision(BaseModel):
+    call_id: str
+    approval_id: str
+    approved: StrictBool
+
+
 def create_app(manager=None, token=None):
     @asynccontextmanager
     async def lifespan(app):
@@ -46,27 +60,33 @@ def create_app(manager=None, token=None):
 
     app = FastAPI(title="Coding Agent API", lifespan=lifespan)
     app.state.manager = manager or AttemptManager()
-    if token is None:
-        env_file = Path(__file__).resolve().parents[2] / ".env"
-        values = dotenv_values(env_file, interpolate=False)
-        token = os.environ.get("AGENT_API_TOKEN", values.get("AGENT_API_TOKEN", ""))
-    app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:3000", "http://localhost:3000"],
+    app.middleware('http')(make_auth_middleware(
+        lambda: auth_settings(), lambda *args: valid_access(*args),
+        lambda *args: current_user(*args), test_token=token,
+    ))
+    # CORS handles genuine preflights before authentication sees the request.
+    app.add_middleware(CORSMiddleware, allow_origins=[auth_settings()['frontend']], allow_credentials=True,
                        allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["Authorization", "Content-Type", "Last-Event-ID"])
 
-    def authorize(authorization: str = Header(default="")):
-        if not token or not secrets.compare_digest(authorization, "Bearer " + token):
-            raise HTTPException(status_code=401, detail="Unauthorized")
+    def authorize(request: HTTPConnection):
+        # The shared middleware authenticates; this checks attempt ownership.
+        if token is not None or request.scope['type'] == 'websocket':
+            return
+        attempt_id = request.path_params.get('attempt_id')
+        if attempt_id and not owns_attempt(auth_settings()['database_url'], request.state.user['id'], attempt_id):
+            raise HTTPException(status_code=404, detail="Attempt not found.")
 
-    @app.get('/challenges', dependencies=[Depends(authorize)])
+    # Every HTTP API with an attempt_id gets the same ownership check.
+    app.router.dependencies.append(Depends(authorize))
+    app.include_router(auth_router)
+
+    @app.get('/challenges')
     def challenges():
-        path = Path(__file__).resolve().parents[2] / 'challenges/flaskr-secure-search/challenge.json'
-        challenge = json.loads(path.read_text(encoding='utf-8'))
-        return {'challenges': [{key: challenge[key] for key in ('id', 'title', 'summary')}]}
+        return {'challenges': list_challenges(load_config().checkpoint_database_url)}
 
     @app.websocket('/attempts/{attempt_id}/terminal')
     async def terminal_connection(websocket: WebSocket, attempt_id: str):
-        allowed = {'http://localhost:5173', 'http://127.0.0.1:5173',
-                   'http://localhost:5174', 'http://127.0.0.1:5174'}
+        allowed = {auth_settings()['frontend']} if token is None else {'http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:5174', 'http://127.0.0.1:5174'}
         if websocket.headers.get('origin') not in allowed:
             await websocket.close(code=1008)
             return
@@ -75,11 +95,18 @@ def create_app(manager=None, token=None):
         reserved = False
         output_task = None
         try:
-            auth = await asyncio.wait_for(websocket.receive_json(), timeout=5)
-            supplied = auth.get('token', '') if isinstance(auth, dict) else ''
-            if not isinstance(supplied, str) or not token or not secrets.compare_digest(supplied, token):
-                await websocket.close(code=1008)
-                return
+            if token is not None:
+                auth = await asyncio.wait_for(websocket.receive_json(), timeout=5)
+                supplied = auth.get('token', '') if isinstance(auth, dict) else ''
+                if not isinstance(supplied, str) or not secrets.compare_digest(supplied, token):
+                    await websocket.close(code=1008)
+                    return
+            else:
+                config = auth_settings()
+                user = await asyncio.to_thread(current_user, config['database_url'], websocket.cookies.get('mindloom_session'))
+                if not user or not await asyncio.to_thread(owns_attempt, config['database_url'], user['id'], attempt_id):
+                    await websocket.close(code=1008)
+                    return
             try:
                 container = app.state.manager.terminal_workspace(attempt_id)
                 reserved = True
@@ -108,8 +135,29 @@ def create_app(manager=None, token=None):
                     pass
 
             output_task = asyncio.create_task(send_output())
+            next_session_check = asyncio.get_running_loop().time() + SESSION_CHECK_INTERVAL
             while True:
-                message = await websocket.receive_json()
+                # Check even an idle terminal; active terminals are checked at the same interval.
+                if token is None:
+                    remaining = max(0, next_session_check - asyncio.get_running_loop().time())
+                    try:
+                        message = await asyncio.wait_for(websocket.receive_json(), timeout=remaining)
+                    except asyncio.TimeoutError:
+                        message = None
+                    if asyncio.get_running_loop().time() >= next_session_check:
+                        try:
+                            active = await asyncio.to_thread(current_user, config['database_url'], websocket.cookies.get('mindloom_session'))
+                            permitted = active and await asyncio.to_thread(owns_attempt, config['database_url'], active['id'], attempt_id)
+                        except Exception:
+                            permitted = False
+                        if not permitted:
+                            await websocket.close(code=1008, reason='Session expired or access revoked.')
+                            break
+                        next_session_check = asyncio.get_running_loop().time() + SESSION_CHECK_INTERVAL
+                    if message is None:
+                        continue
+                else:
+                    message = await websocket.receive_json()
                 if message.get('type') == 'input' and isinstance(message.get('data'), str) and len(message['data']) <= 16384:
                     await asyncio.to_thread(terminal.write, message['data'])
                 elif message.get('type') == 'resize':
@@ -139,24 +187,28 @@ def create_app(manager=None, token=None):
             except Exception:
                 pass
 
-    @app.post("/attempts", status_code=201, dependencies=[Depends(authorize)])
-    def create_attempt(request: AttemptRequest | None = None):
+    @app.post("/attempts", status_code=201)
+    def create_attempt(http_request: Request, request: AttemptRequest | None = None):
         try:
-            attempt_id = app.state.manager.create(request.challenge_id) if request and request.challenge_id else app.state.manager.create()
+            if token is not None:
+                attempt_id = app.state.manager.create(request.challenge_id) if request and request.challenge_id else app.state.manager.create()
+            else:
+                challenge = request.challenge_id if request and request.challenge_id else 'flaskr-secure-search'
+                attempt_id = app.state.manager.create(challenge, user_id=http_request.state.user['id'])
             return {"attempt_id": attempt_id, "status": "ready"}
         except ValueError:
             raise HTTPException(status_code=400, detail="Challenge unavailable.") from None
         except Exception:
             raise HTTPException(status_code=503, detail="Could not start an isolated workspace. Check Docker and PostgreSQL.") from None
 
-    @app.get('/attempts/{attempt_id}/question', dependencies=[Depends(authorize)])
+    @app.get('/attempts/{attempt_id}/question')
     def question(attempt_id: str):
         try:
             return app.state.manager.question(attempt_id)
         except KeyError:
             raise HTTPException(status_code=404, detail='Attempt not found.') from None
 
-    @app.post('/attempts/{attempt_id}/submissions', status_code=202, dependencies=[Depends(authorize)])
+    @app.post('/attempts/{attempt_id}/submissions', status_code=202)
     def submit(attempt_id: str, request: SubmissionRequest):
         try:
             request_id = str(UUID(request.request_id))
@@ -171,14 +223,14 @@ def create_app(manager=None, token=None):
         except Exception:
             raise HTTPException(status_code=503, detail='Could not prepare submission.') from None
 
-    @app.get('/attempts/{attempt_id}/submissions/{submission_id}', dependencies=[Depends(authorize)])
+    @app.get('/attempts/{attempt_id}/submissions/{submission_id}')
     def submission(attempt_id: str, submission_id: str):
         try:
             return app.state.manager.submission(attempt_id, submission_id)
         except KeyError:
             raise HTTPException(status_code=404, detail='Submission not found.') from None
 
-    @app.post("/attempts/{attempt_id}/resume", dependencies=[Depends(authorize)])
+    @app.post("/attempts/{attempt_id}/resume")
     def resume_attempt(attempt_id: str):
         try:
             return {"attempt_id": app.state.manager.resume(attempt_id), "status": "ready"}
@@ -189,14 +241,14 @@ def create_app(manager=None, token=None):
         except Exception:
             raise HTTPException(status_code=503, detail="Could not reopen the workspace.") from None
 
-    @app.get("/attempts/{attempt_id}/history", dependencies=[Depends(authorize)])
+    @app.get("/attempts/{attempt_id}/history")
     def history(attempt_id: str):
         try:
             return app.state.manager.history(attempt_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="Attempt not found.") from None
 
-    @app.get('/attempts/{attempt_id}/predictometer', dependencies=[Depends(authorize)])
+    @app.get('/attempts/{attempt_id}/predictometer')
     def predictometer(attempt_id: str):
         try:
             return app.state.manager.predictometer(attempt_id)
@@ -205,7 +257,7 @@ def create_app(manager=None, token=None):
         except Exception:
             raise HTTPException(status_code=503, detail='Evaluation is temporarily unavailable.') from None
 
-    @app.get('/attempts/{attempt_id}/chats', dependencies=[Depends(authorize)])
+    @app.get('/attempts/{attempt_id}/chats')
     def list_chats(attempt_id: str):
         try:
             return app.state.manager.list_chats(attempt_id)
@@ -214,7 +266,7 @@ def create_app(manager=None, token=None):
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from None
 
-    @app.post('/attempts/{attempt_id}/chats', status_code=201, dependencies=[Depends(authorize)])
+    @app.post('/attempts/{attempt_id}/chats', status_code=201)
     def create_chat(attempt_id: str):
         try:
             return app.state.manager.create_chat(attempt_id)
@@ -223,14 +275,24 @@ def create_app(manager=None, token=None):
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from None
 
-    @app.get('/attempts/{attempt_id}/chats/{chat_id}/history', dependencies=[Depends(authorize)])
+    @app.post('/attempts/{attempt_id}/chats/{chat_id}/turns/{turn_id}/approval')
+    def decide_approval(attempt_id: str, chat_id: str, turn_id: str, decision: ApprovalDecision):
+        try:
+            app.state.manager.decide_approval(attempt_id, chat_id, turn_id, decision.call_id, decision.approval_id, decision.approved)
+            return {"status": "accepted"}
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Attempt not found.") from None
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+
+    @app.get('/attempts/{attempt_id}/chats/{chat_id}/history')
     def chat_history(attempt_id: str, chat_id: str):
         try:
             return app.state.manager.chat_history(attempt_id, chat_id)
         except KeyError:
             raise HTTPException(status_code=404, detail='Chat not found.') from None
 
-    @app.post('/attempts/{attempt_id}/chats/{chat_id}/turns', status_code=202, dependencies=[Depends(authorize)])
+    @app.post('/attempts/{attempt_id}/chats/{chat_id}/turns', status_code=202)
     def start_chat_turn(attempt_id: str, chat_id: str, request: Prompt):
         try:
             prompt = check_prompt(request.prompt)
@@ -256,7 +318,7 @@ def create_app(manager=None, token=None):
         except RuntimeError:
             raise HTTPException(status_code=503, detail="Privacy scan unavailable. The prompt was not sent.") from None
 
-    @app.post("/attempts/{attempt_id}/turns", status_code=202, dependencies=[Depends(authorize)])
+    @app.post("/attempts/{attempt_id}/turns", status_code=202)
     def start_turn(attempt_id: str, request: Prompt):
         try:
             prompt = check_prompt(request.prompt)
@@ -272,22 +334,11 @@ def create_app(manager=None, token=None):
         except RuntimeError:
             raise HTTPException(status_code=503, detail="Privacy scan unavailable. The prompt was not sent.") from None
 
-    @app.post("/attempts/{attempt_id}/ide", status_code=202, dependencies=[Depends(authorize)])
-    def start_ide(attempt_id: str):
-        try:
-            return {"status": "starting", "url": app.state.manager.start_ide(attempt_id)}
-        except KeyError:
-            raise HTTPException(status_code=404, detail="Attempt not found.") from None
-        except ValueError as error:
-            raise HTTPException(status_code=409, detail=str(error)) from None
-        except Exception:
-            raise HTTPException(status_code=503, detail="Could not start Theia. Check its image and port 3000.") from None
-
-    @app.get("/attempts/{attempt_id}/turns/{turn_id}/events", dependencies=[Depends(authorize)])
+    @app.get("/attempts/{attempt_id}/turns/{turn_id}/events")
     def turn_events(attempt_id: str, turn_id: str, request: Request):
         return stream_events(attempt_id, turn_id, request)
 
-    @app.get('/attempts/{attempt_id}/chats/{chat_id}/turns/{turn_id}/events', dependencies=[Depends(authorize)])
+    @app.get('/attempts/{attempt_id}/chats/{chat_id}/turns/{turn_id}/events')
     def chat_turn_events(attempt_id: str, chat_id: str, turn_id: str, request: Request):
         return stream_events(attempt_id, turn_id, request, chat_id)
 
@@ -326,7 +377,7 @@ def create_app(manager=None, token=None):
                     yield ": keepalive\n\n"
         return StreamingResponse(stream(), media_type="text/event-stream")
 
-    @app.delete("/attempts/{attempt_id}", dependencies=[Depends(authorize)])
+    @app.delete("/attempts/{attempt_id}")
     def close_attempt(attempt_id: str):
         try:
             volume = app.state.manager.close(attempt_id)
@@ -351,15 +402,15 @@ def create_app(manager=None, token=None):
             raise HTTPException(status_code=400, detail=response["result"])
         return response["result"]
 
-    @app.get("/attempts/{attempt_id}/files", dependencies=[Depends(authorize)])
+    @app.get("/attempts/{attempt_id}/files")
     def list_files(attempt_id: str, path: str = "."):
         return {"entries": file_operation(attempt_id, "list_files", {"path": path})}
 
-    @app.get("/attempts/{attempt_id}/file", dependencies=[Depends(authorize)])
+    @app.get("/attempts/{attempt_id}/file")
     def read_file(attempt_id: str, path: str):
         return file_operation(attempt_id, "read_editor_file", {"path": path})
 
-    @app.put("/attempts/{attempt_id}/file", dependencies=[Depends(authorize)])
+    @app.put("/attempts/{attempt_id}/file")
     def save_file(attempt_id: str, request: FileSave):
         if len(request.content.encode("utf-8")) > 1024 * 1024:
             raise HTTPException(status_code=413, detail="File is too large.")

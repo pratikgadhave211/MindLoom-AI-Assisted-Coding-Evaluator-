@@ -1,6 +1,6 @@
 def test_openrouter_model_accepts_all_tool_definitions():
     from coding_agent.config import Config
-    from coding_agent.model import make_model
+    from coding_agent.runtime.model import make_model
     from coding_agent.tools import TOOLS
 
     model = make_model(Config(model="openrouter/free", api_key="test-key"), TOOLS)
@@ -11,7 +11,7 @@ def test_openrouter_model_accepts_all_tool_definitions():
 
 
 def test_provider_error_messages_are_clear_and_do_not_leak_details():
-    from coding_agent.model import model_error
+    from coding_agent.runtime.model import model_error
 
     error = Exception("secret-key")
     error.status_code = 429
@@ -23,7 +23,7 @@ def test_provider_error_messages_are_clear_and_do_not_leak_details():
 
 def test_groq_model_accepts_all_tool_definitions():
     from coding_agent.config import Config
-    from coding_agent.model import make_model
+    from coding_agent.runtime.model import make_model
     from coding_agent.tools import TOOLS
 
     model = make_model(Config(model='openai/gpt-oss-120b', api_key='test-key', provider='groq'), TOOLS)
@@ -33,7 +33,7 @@ def test_groq_model_accepts_all_tool_definitions():
 
 def test_nvidia_model_accepts_tools_and_requested_settings(monkeypatch):
     from coding_agent.config import Config
-    from coding_agent.model import make_model
+    from coding_agent.runtime.model import make_model
     from coding_agent.tools import TOOLS
 
     captured = {}
@@ -42,7 +42,7 @@ def test_nvidia_model_accepts_tools_and_requested_settings(monkeypatch):
             captured.update(kwargs)
         def bind_tools(self, tools):
             return tools
-    monkeypatch.setattr('coding_agent.model.ChatNVIDIA', Model)
+    monkeypatch.setattr('coding_agent.runtime.model.ChatNVIDIA', Model)
     assert make_model(Config(model='nvidia/nemotron-3-ultra-550b-a55b', api_key='test-key', provider='nvidia'), TOOLS) == TOOLS
     assert captured['model'] == 'nvidia/nemotron-3-ultra-550b-a55b'
     assert captured['temperature'] == 0.4

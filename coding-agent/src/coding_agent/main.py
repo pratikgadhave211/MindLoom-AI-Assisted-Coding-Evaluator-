@@ -7,15 +7,18 @@ import psycopg
 
 from .config import load_config
 from .graph import build_graph
-from .jev import check_input_safety
-from .input_guardrail import check_input
-from .model import make_model, model_error
-from .sanity import check_prompt
-from .privacy import protect_prompt
-from .tools import TOOLS
+from .runtime.jev import check_input_safety, check_tool_safety, check_tool_output_safety, check_response_safety
+from .safety.input_guardrail import check_input
+from .safety.tool_guardrail import check_tool_risk
+from .safety.tool_output_guardrail import check_tool_output
+from .safety.response_guardrail import check_response
+from .runtime.model import make_model, model_error
+from .runtime.sanity import check_prompt
+from .safety.privacy import protect_prompt
+from .tools import TOOLS, search_memory
 from .container_workspace import start_workspace, stop_workspace, resume_workspace
-from .memory import open_memory, get_workspace, save_workspace
-from .tracing import run_graph
+from .memory import open_memory, get_workspace, save_workspace, ensure_original_chat
+from .runtime.tracing import run_graph
 from .agent import prepare_checkpoint
 
 
@@ -43,7 +46,6 @@ def main(argv=None):
 
     cleanup_failed = False
     try:
-        model = make_model(config, TOOLS)
         agent_dir = Path(__file__).resolve().parents[2]
         template = agent_dir.parent / "broken-repos" / "broken-flaskr-blog"
         with open_memory(config.checkpoint_database_url, thread_id) as memory:
@@ -58,9 +60,26 @@ def main(argv=None):
                 print(f"Workspace: {getattr(workspace, 'volume', workspace)}")
                 if volume is None:
                     save_workspace(memory, thread_id, str(getattr(workspace, "volume", workspace)))
+                memory_search = None
+                prepare_model_context = None
+                agent_tools = TOOLS
+                if getattr(config, 'context_memory_enabled', False):
+                    from .context.runtime import create_context_handler, create_memory_search
+                    ensure_original_chat(memory, thread_id)
+                    memory_search = create_memory_search(memory.conn, thread_id, config)
+                    agent_tools = TOOLS + [search_memory]
+                    prepare_model_context = create_context_handler(config, memory.conn, thread_id, agent_tools, warn=print)
+                model = make_model(config, agent_tools)
                 safety = (lambda text: check_input_safety(text, config.jev_api_key)) if config.jev_api_key else None
+                tool_safety = (lambda text: check_tool_safety(text, config.jev_api_key)) if config.jev_api_key else None
+                output_safety = (lambda text: check_tool_output_safety(text, config.jev_api_key)) if config.jev_api_key else None
+                response_safety = (lambda text: check_response_safety(text, config.jev_api_key)) if config.jev_api_key else None
                 graph = build_graph(model, workspace=workspace, checkpointer=memory,
-                                    input_checker=lambda text: check_input(text, safety))
+                                    input_checker=lambda text: check_input(text, safety),
+                                    tool_checker=lambda call, prompt: check_tool_risk(call, prompt, tool_safety),
+                                    output_checker=lambda name, text: check_tool_output(name, text, output_safety),
+                                    response_checker=lambda text, calls: check_response(text, calls, response_safety),
+                                    memory_search=memory_search, prepare_model_context=prepare_model_context)
                 graph_config = {"configurable": {"thread_id": thread_id}}
                 prepare_checkpoint(graph, graph_config, workspace)
                 result = run_graph(graph, prompt, config, thread_id=thread_id)

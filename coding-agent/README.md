@@ -2,6 +2,33 @@
 
 This version checks a prompt with Jev and lets an OpenRouter, Groq, or NVIDIA model list, search, read, and edit files and run commands and tests in a separate Docker workspace.
 
+## Source layout
+
+The PostgreSQL code lives in `src/coding_agent/database/`. Its `migrations/` folder
+contains versioned SQL; run `python -m coding_agent.database.migrate` from this
+directory to apply pending changes. Opening agent memory also applies pending
+migrations. Existing workspaces have no assigned user until authentication is
+implemented and ownership is explicitly migrated.
+
+```text
+src/coding_agent/
+├── graph.py          # LangGraph state, nodes and routing
+├── nodes/            # Individual graph node implementations
+├── runtime/          # Model, validation, progress and tracing helpers
+├── tools/            # Model tool definitions and workspace operations
+├── safety/           # PII detection, guardrails and secret handling
+├── context/          # Experimental token budget, compaction and memory
+├── evaluation/       # Predictometer, submission checks and reports
+├── _compat/          # Compatibility modules for earlier import paths
+├── api.py            # FastAPI endpoints
+├── agent.py          # Runs an agent turn and streams events
+├── attempts.py       # Attempt, chat, submission and workspace coordination
+├── memory.py         # PostgreSQL checkpoint and chat-event storage
+└── container_workspace.py  # Docker workspace lifecycle and execution
+```
+
+Earlier design documents are in `docs/archive/`; active plans remain under `docs/superpowers/` and the project-level `../docs/` directory.
+
 ## Setup on Windows PowerShell
 
 From this folder, with Python 3.11 or newer:
@@ -48,6 +75,56 @@ The NeMo configuration lives in `guardrails/config.yml` and `guardrails/rails.co
 Jev receives the policy in `guardrails/input_policy.txt`; edit that file to
 review or change the security question. Adding a policy does not by itself make
 the input rail enforce it.
+
+### Tool approval
+
+Before each agent tool call, the tool policy validates the tool name, arguments,
+and relative path. `run_command`, `run_tests` and `set_env_secret` require approval in the
+IDE; other valid tools may continue automatically after the risk check. A blocked or rejected call is
+returned to the agent as a tool result. Approval expires after five minutes,
+and a backend restart interrupts the pending turn rather than silently replaying
+it. A resumed user request must inspect the workspace before trying again.
+
+After the hard checks, NeMo runs the tool-input flow configured by
+`guardrails/config.yml` and described by `guardrails/tool_input_policy.txt`.
+It masks detectable sensitive text before sending the request and tool arguments
+to Jev. A tool-risk score above 0.55, or an unavailable check, requires approval;
+the existing hard blocks and approval requirements take priority. The threshold
+is provisional and has not been calibrated for tool calls. The check runs again
+after approval, so it can add another model request. PII detection is imperfect.
+
+Approval uses the current shared API token; it is not per-user authentication.
+Approval does not make shell commands, test code or network access safe.
+
+### Tool output guardrail
+
+Before a tool result is returned to the model, the output guardrail limits long
+results, masks detected sensitive data and uses the NeMo tool-result flow with
+Jev and `guardrails/tool_output_policy.txt`. Results that are flagged or cannot
+be checked are withheld. The 0.55 risk threshold is provisional and needs testing
+against labeled tool-output examples. Results over 12,000 characters retain the
+beginning and end only. Tool internals are not traced before this check; other
+trace data can still contain sensitive information that detection misses. Use
+fictional secrets while testing this protection.
+
+The progress manager pauses for continuation after 50 tool calls, 25 model calls,
+five minutes between operations, or ten consecutive identical failures or read-only results after
+the first five model calls. Approval resets the active allowance, not the chat or
+cumulative usage. Set `MODEL_INPUT_PRICE_PER_MILLION` and
+`MODEL_OUTPUT_PRICE_PER_MILLION` in `.env` to show a model-cost estimate every five
+model calls; without prices or provider usage, cost is unavailable. Jev costs are
+not included. Workspace commands are capped by the remaining active time, but a
+model or guardrail request already in progress can exceed the overall deadline.
+
+### Agent response guardrail
+
+Progress updates and final model responses are scanned for sensitive data and
+checked by the separate NeMo/Jev response policy before the graph stores or
+publishes their text. A failed or unavailable check withholds the response.
+Simple evidence warnings cover some claims about passed tests and file edits;
+they do not verify every claim. The 0.55 threshold is provisional, and the
+privacy scanner can incorrectly mask code. Provider model calls are not traced
+before this check; other trace data still needs privacy review.
 
 Set `OPENROUTER_API_KEY` and optionally `TYPESAFE_API_KEY` in the local `.env` file or in your environment. Environment variables take priority. Never commit the keys or paste them into a prompt. The default model is `openrouter/free`; optionally set `OPENROUTER_MODEL` to a specific free model ID ending in `:free`.
 
@@ -171,3 +248,11 @@ python -m pytest tests/test_docker_integration.py -q
 ```
 
 To test real package downloads using temporary workspaces, set `AGENT_NETWORK_TEST=1` and run `python -m pytest tests/test_workspace_packages.py -q`.
+
+### Context handling
+
+The context layer is off by default. When enabled, it checks the model request before each call. Near the configured limit, it summarizes older messages, keeps approximately the most recent 30% by tokens, and preserves tool requests with their results. The checkpointer still holds the original conversation.
+
+LangMem selects useful information from the protected summary. The summary and selected details use the current chat's namespace in LangGraph's PostgreSQL vector store. The local `sentence-transformers/all-MiniLM-L6-v2` model generates embeddings. If storage is unavailable or exceeds the configured 70% pool or 10% memory budget, the agent warns and continues with the summary; the original history remains available in the checkpoint. Memory extraction will be retried on a later turn when compaction is needed again. There is no separate durable indexing queue.
+
+To use the feature, the configured PostgreSQL server must have the pgvector extension available, and the optional `memory` dependencies and local embedding model must be installed. The current Compose image is still `postgres:17`; it has not been migrated to a pgvector image. Example settings are in `.env.context.example`. Set the model window, output reserve and safety margin for your actual endpoint; token counts are estimates and the 10% storage budget is not a hard filesystem quota. The existing API uses a shared token and does not provide user-level authorization.

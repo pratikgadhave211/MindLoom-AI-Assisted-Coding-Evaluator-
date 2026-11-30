@@ -14,7 +14,7 @@ from .workspace_core import create_workspace
 IMAGE = "coding-agent-workspace:latest"
 OUTPUT_LIMIT = 64 * 1024
 COMMAND_TIMEOUT = 120
-
+ 
 
 @dataclass
 class Attempt:
@@ -101,7 +101,7 @@ def stop_workspace(attempt: Attempt):
         raise RuntimeError("Could not remove the attempt container; check Docker.") from None
 
 
-def run_in_container(attempt: Attempt, args: list, input_text=None, output_limit=OUTPUT_LIMIT) -> dict:
+def run_in_container(attempt: Attempt, args: list, input_text=None, output_limit=OUTPUT_LIMIT, timeout_seconds=None) -> dict:
     if not attempt.active:
         return {"output": "Workspace stopped.", "exit_code": None, "timed_out": False, "truncated": False}
     command = ["docker", "exec", "-i", "-w", "/workspace/challenge", attempt.container, *args]
@@ -138,7 +138,8 @@ def run_in_container(attempt: Attempt, args: list, input_text=None, output_limit
     writer = threading.Thread(target=send_input, daemon=True)
     writer.start()
     try:
-        process.wait(timeout=COMMAND_TIMEOUT)
+        timeout = COMMAND_TIMEOUT if timeout_seconds is None else min(COMMAND_TIMEOUT, max(0.01, timeout_seconds))
+        process.wait(timeout=timeout)
     except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
         try:
             docker("kill", attempt.container)
@@ -150,7 +151,7 @@ def run_in_container(attempt: Attempt, args: list, input_text=None, output_limit
             writer.join(timeout=5)
         if isinstance(error, KeyboardInterrupt):
             raise
-        return {"output": "Command timed out; the workspace stopped.", "exit_code": None, "timed_out": True, "truncated": truncated}
+        return {"output": "Command timed out; the workspace stopped. Its effects are unknown; inspect before retrying.", "exit_code": None, "timed_out": True, "truncated": truncated}
     reader.join(timeout=5)
     writer.join(timeout=5)
     if input_errors:
@@ -163,11 +164,12 @@ def run_in_container(attempt: Attempt, args: list, input_text=None, output_limit
     return {"output": output, "exit_code": process.returncode, "timed_out": False, "truncated": truncated}
 
 
-def run_workspace_tool(attempt: Attempt, name: str, args: dict) -> dict:
+def run_workspace_tool(attempt: Attempt, name: str, args: dict, timeout_seconds=None) -> dict:
+    timeout_option = {} if timeout_seconds is None else {"timeout_seconds": timeout_seconds}
     if name in ("list_files", "search_files", "read_file", "edit_file", "read_editor_file", "write_editor_file"):
         request = json.dumps({"name": name, "args": args})
         limit = 8 * 1024 * 1024 if name == "read_editor_file" else OUTPUT_LIMIT * 8
-        response = run_in_container(attempt, ["python", "/opt/coding-agent/container_runner.py"], request, output_limit=limit)
+        response = run_in_container(attempt, ["python", "/opt/coding-agent/container_runner.py"], request, output_limit=limit, **timeout_option)
         if response["exit_code"] != 0 or response["truncated"]:
             return {"status": "error", "result": response["output"] or "Workspace operation failed."}
         try:
@@ -180,7 +182,8 @@ def run_workspace_tool(attempt: Attempt, name: str, args: dict) -> dict:
         command = ["sh", "-c", args["command"]]
     else:
         return {"status": "error", "result": "Unknown tool or empty command."}
-    response = run_in_container(attempt, command)
+    response = run_in_container(attempt, command, **timeout_option)
     response["status"] = "completed" if response["exit_code"] == 0 else "error"
     response["result"] = f"Exit code: {response['exit_code']}\n{response['output']}"
     return response
+      

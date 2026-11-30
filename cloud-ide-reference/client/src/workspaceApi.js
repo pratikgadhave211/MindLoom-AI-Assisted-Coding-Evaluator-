@@ -1,10 +1,13 @@
+import { sessionFetch } from './sessionFetch.js';
+
 // The API runs on the same computer; Vite forwards this path during development.
 export function createWorkspaceApi(token, send = fetch) {
   async function request(path, options = {}) {
-    const response = await send('/agent-api' + path, {
+    const response = await sessionFetch('/agent-api' + path, {
       ...options,
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
-    });
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }
+    }, send);
     const data = await response.json();
     if (!response.ok) {
       const error = new Error(data.detail || 'Workspace request failed.');
@@ -30,6 +33,9 @@ export function createWorkspaceApi(token, send = fetch) {
     chatHistory: (attempt, chat) => request(`/attempts/${attempt}/chats/${chat}/history`),
     startChatTurn: (attempt, chat, prompt, requestId) => request(`/attempts/${attempt}/chats/${chat}/turns`, {
       method: 'POST', body: JSON.stringify({ prompt, request_id: requestId })
+    }),
+    decideApproval: (attempt, chat, turn, callId, approvalId, approved) => request(`/attempts/${attempt}/chats/${chat}/turns/${turn}/approval`, {
+      method: 'POST', body: JSON.stringify({ call_id: callId, approval_id: approvalId, approved })
     }),
     startTurn: (attempt, prompt) => request(`/attempts/${attempt}/turns`, {
       method: 'POST', body: JSON.stringify({ prompt })

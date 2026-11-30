@@ -7,16 +7,16 @@ import pytest
 
 @pytest.mark.parametrize('score', [None, True, -0.1, 1.1, '0.5'])
 def test_direction_rejects_invalid_provider_output(monkeypatch, score):
-    from coding_agent.jev import check_assessment
+    from coding_agent.runtime.jev import check_assessment
 
-    monkeypatch.setattr('coding_agent.jev.httpx.post', lambda *args, **kwargs: SimpleNamespace(
+    monkeypatch.setattr('coding_agent.runtime.jev.httpx.post', lambda *args, **kwargs: SimpleNamespace(
         raise_for_status=lambda: None, json=lambda: {'answers': {'direction': {'noul': score}}}))
     result = check_assessment('problem', 'approach', 'prompt', 1, 10, 'fake-key', None)
     assert result == {'direction': None, 'code': None}
 
 
 def test_one_jev_request_assesses_prompt_and_code(monkeypatch):
-    from coding_agent.jev import check_assessment
+    from coding_agent.runtime.jev import check_assessment
 
     calls = []
     def post(url, headers, json, timeout):
@@ -26,7 +26,7 @@ def test_one_jev_request_assesses_prompt_and_code(monkeypatch):
         assert json['state']['code_context']['current']['app.py'] == 'current'
         return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {'answers': {
             'direction': {'noul': 0.8}, 'code': {'noul': 0.3}}})
-    monkeypatch.setattr('coding_agent.jev.httpx.post', post)
+    monkeypatch.setattr('coding_agent.runtime.jev.httpx.post', post)
     result = check_assessment('problem', 'approach', 'inspect', 5, 10, 'fake-key',
                               {'current': {'app.py': 'current'}})
     assert len(calls) == 1
@@ -34,20 +34,20 @@ def test_one_jev_request_assesses_prompt_and_code(monkeypatch):
 
 
 def test_missing_code_and_invalid_one_answer_do_not_erase_direction(monkeypatch):
-    from coding_agent.jev import check_assessment
+    from coding_agent.runtime.jev import check_assessment
 
     def post(url, headers, json, timeout):
         assert set(json['questions']) == {'direction'}
         return SimpleNamespace(raise_for_status=lambda: None,
                                json=lambda: {'answers': {'direction': {'noul': 0.7}}})
-    monkeypatch.setattr('coding_agent.jev.httpx.post', post)
+    monkeypatch.setattr('coding_agent.runtime.jev.httpx.post', post)
     assert check_assessment('p', 'a', 'prompt', 1, 10, 'key', None) == {'direction': 70, 'code': None}
 
 
 def test_invalid_code_answer_does_not_erase_valid_direction(monkeypatch):
-    from coding_agent.jev import check_assessment
+    from coding_agent.runtime.jev import check_assessment
 
-    monkeypatch.setattr('coding_agent.jev.httpx.post', lambda *args, **kwargs: SimpleNamespace(
+    monkeypatch.setattr('coding_agent.runtime.jev.httpx.post', lambda *args, **kwargs: SimpleNamespace(
         raise_for_status=lambda: None, json=lambda: {'answers': {'direction': {'noul': 0.7}, 'code': None}}))
     result = check_assessment('p', 'a', 'prompt', 1, 10, 'key', {'current': {}})
     assert result == {'direction': 70, 'code': None}

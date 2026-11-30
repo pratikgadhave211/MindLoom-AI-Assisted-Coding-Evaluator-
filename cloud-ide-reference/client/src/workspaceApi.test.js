@@ -10,7 +10,8 @@ test('loads the challenge list with authentication', async () => {
   });
   assert.equal((await api.challenges()).challenges[0].id, 'flaskr-secure-search');
   assert.equal(request.url, '/agent-api/challenges');
-  assert.equal(request.options.headers.Authorization, 'Bearer token');
+  assert.equal(request.options.credentials, 'same-origin');
+  assert.equal(request.options.headers.Authorization, undefined);
 });
 
 test('listing keeps file and folder names separate', () => {
@@ -29,7 +30,7 @@ test('predictometer requests the current attempt with authentication', async () 
   });
   assert.equal((await api.predictometer('attempt')).score, 72);
   assert.equal(request.url, '/agent-api/attempts/attempt/predictometer');
-  assert.equal(request.options.headers.Authorization, 'Bearer token');
+  assert.equal(request.options.credentials, 'same-origin');
 });
 
 test('submission uses a stable request id and reads the saved report', async () => {
@@ -58,7 +59,7 @@ test('save sends the version and reports a conflict', async () => {
   });
   await assert.rejects(api.save('attempt', 'app.py', 'my edit', 'v1'), /changed/i);
   assert.equal(JSON.parse(request.options.body).expected_version, 'v1');
-  assert.equal(request.options.headers.Authorization, 'Bearer local-token');
+  assert.equal(request.options.credentials, 'same-origin');
 });
 
 test('chat request carries the same request ID on retry', async () => {

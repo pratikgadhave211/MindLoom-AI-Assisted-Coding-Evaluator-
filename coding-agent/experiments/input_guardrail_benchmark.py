@@ -13,9 +13,9 @@ import time
 
 from coding_agent.config import load_config
 from coding_agent.input_guardrail import check_input
-from coding_agent.jev import check_input_safety
+from coding_agent.runtime.jev import check_input_safety
 from coding_agent.privacy import protect_prompt
-from coding_agent.sanity import check_prompt
+from coding_agent.runtime.sanity import check_prompt
 from coding_agent.secret_store import SecretStore
 
 

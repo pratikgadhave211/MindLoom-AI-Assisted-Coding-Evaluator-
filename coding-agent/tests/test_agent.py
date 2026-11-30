@@ -4,6 +4,15 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 
+@pytest.fixture(autouse=True)
+def local_tool_risk(monkeypatch):
+    # These tests exercise the agent loop without calling an external risk model.
+    from coding_agent import agent
+    monkeypatch.setattr(agent, 'check_tool_risk', lambda *args: {'status': 'checked', 'score': 0.01})
+    monkeypatch.setattr(agent, 'check_tool_output', lambda name, text, checker: {'status': 'allowed', 'content': text})
+    monkeypatch.setattr(agent, 'check_response', lambda text, calls, checker: {'status': 'allowed', 'content': text})
+
+
 @pytest.mark.parametrize('interrupted', [True, False])
 def test_retry_closes_unfinished_tool_calls_without_running_them(monkeypatch, tmp_path, interrupted):
     from coding_agent import agent

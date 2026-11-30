@@ -1,62 +1,99 @@
 """Protect new prompts before persistence or external processing."""
 
 import re
+import threading
+import time
 
-from presidio_anonymizer import AnonymizerEngine
-from presidio_anonymizer.entities import OperatorConfig, RecognizerResult
-
-from .pii_analyzer import analyze_prompt
+from .pii_model import find_entities
+from .pii_patterns import find_patterns
 
 RESERVED = re.compile(r"\[(?:SECRET|PERSON|EMAIL|PHONE|ADDRESS|SENSITIVE)_\d+\]", re.IGNORECASE)
 
 
-def protect_prompt(text, detector=None, secret_store=None):
-    """Replace sensitive spans and optionally keep encrypted secrets for this turn."""
+class SecretStore:
+    def __init__(self):
+        self._attempts = {}
+        self._lock = threading.Lock()
+
+    def store(self, attempt, value):
+        with self._lock:
+            now = time.monotonic()
+            entry = self._attempts.get(attempt)
+            if entry and entry["expires"] <= now:
+                entry["timer"].cancel()
+                del self._attempts[attempt]
+                entry = None
+            if not entry:
+                entry = {"expires": now + 3600, "values": {}}
+                timer = threading.Timer(3600, self._expire, args=(attempt, entry))
+                timer.daemon = True
+                entry["timer"] = timer
+                self._attempts[attempt] = entry
+                timer.start()
+            for token, existing in entry["values"].items():
+                if existing == value:
+                    return token
+            token = f"[SECRET_{len(entry['values']) + 1}]"
+            entry["values"][token] = value
+            return token
+     
+    def _expire(self, attempt, expected):
+        with self._lock:
+            if self._attempts.get(attempt) is expected:
+                del self._attempts[attempt]
+
+    def resolve(self, attempt, token):
+        with self._lock:
+            entry = self._attempts.get(attempt)
+            if not entry or entry["expires"] <= time.monotonic():
+                self._attempts.pop(attempt, None)
+                return None
+            return entry["values"].get(token)
+    
+    def clear(self, attempt):
+        with self._lock:
+            entry = self._attempts.pop(attempt, None)
+            if entry:
+                entry["timer"].cancel()
+         
+
+def protect_prompt(text, attempt, store, detector=None):
     if RESERVED.search(text):
         raise ValueError("Prompt contains a reserved privacy placeholder.")
     try:
-        detections = (detector or analyze_prompt)(text)
+        detections = find_patterns(text) + (detector or find_entities)(text)
         for item in detections:
             start, end = item["start"], item["end"]
             if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(text):
                 raise ValueError("Invalid detection span")
         detections.sort(key=lambda item: (item["start"], -item["end"]))
         merged = []
-        labels = {"EMAIL_ADDRESS": "EMAIL", "GLINER_EMAIL": "EMAIL",
-                  "PHONE_NUMBER": "PHONE", "GLINER_PHONE": "PHONE",
-                  "GLINER_PERSON": "PERSON", "GLINER_ADDRESS": "ADDRESS"}
         for item in detections:
             label = item["label"].upper().replace(" ", "_")
-            label = labels.get(label, label)
+            label = {"EMAIL_ADDRESS": "EMAIL", "PHONE_NUMBER": "PHONE"}.get(label, label)
             if label not in {"SECRET", "PERSON", "EMAIL", "PHONE", "ADDRESS"}:
                 label = "SENSITIVE"
             if merged and item["start"] < merged[-1]["end"]:
                 merged[-1]["end"] = max(merged[-1]["end"], item["end"])
                 if label == "SECRET":
                     merged[-1]["label"] = "SECRET"
-                    if merged[-1].get("secret_span") not in (None, (item["start"], item["end"])):
-                        raise ValueError("Overlapping secrets cannot be recovered safely")
-                    merged[-1]["secret_span"] = (item["start"], item["end"])
             else:
                 merged.append({"start": item["start"], "end": item["end"], "label": label})
-                if label == "SECRET":
-                    merged[-1]["secret_span"] = (item["start"], item["end"])
         counts = {}
-        results = []
-        operators = {}
-        for index, item in enumerate(merged):
+        pieces = []
+        last = 0
+        for item in merged:
             label = item["label"]
-            counts[label] = counts.get(label, 0) + 1
-            # A distinct entity type lets Presidio assign each span its own placeholder.
-            entity = f"SPAN_{index}"
-            results.append(RecognizerResult(entity_type=entity, start=item["start"], end=item["end"], score=1.0))
-            placeholder = f"[{label}_{counts[label]}]"
-            if label == "SECRET" and secret_store is not None:
-                start, end = item["secret_span"]
-                placeholder = secret_store.store(text[start:end])
-            operators[entity] = OperatorConfig("replace", {"new_value": placeholder})
-        protected = AnonymizerEngine().anonymize(text, results, operators).text
-        return protected, len(merged)
+            value = text[item["start"]:item["end"]]
+            if label == "SECRET":
+                placeholder = store.store(attempt, value)
+            else:
+                counts[label] = counts.get(label, 0) + 1
+                placeholder = f"[{label}_{counts[label]}]"
+            pieces.extend((text[last:item["start"]], placeholder))
+            last = item["end"]
+        pieces.append(text[last:])
+        return "".join(pieces), len(merged)
     except Exception:
-        # Do not include input text or detector exceptions in client-visible errors.
+        # Never include input text or detector exceptions in an error sent to clients.
         raise RuntimeError("Privacy scan unavailable. The prompt was not sent.") from None

@@ -6,6 +6,8 @@ import AIPanel from './components/AIPanel';
 import Terminal from './components/Terminal';
 import SubmissionReport from './components/SubmissionReport';
 import { createWorkspaceApi, listWorkspace } from './workspaceApi';
+import { sessionFetch } from './sessionFetch';
+import EmailAuth from './components/EmailAuth';
 
 export default function WorkspaceApp() {
   const [token, setToken] = useState('');
@@ -33,6 +35,12 @@ export default function WorkspaceApp() {
   filesRef.current = files;
   openFilesRef.current = openFiles;
   modifiedRef.current = modified;
+
+  useEffect(() => {
+    sessionFetch('/agent-api/auth/me').then(response => {
+      if (response.ok) setToken('signed-in');
+    }).catch(() => setMessage('Could not reach the sign-in service.'));
+  }, []);
 
   useEffect(() => {
     const warn = event => {
@@ -283,14 +291,13 @@ export default function WorkspaceApp() {
 
   if (!attempt && !challenges) return (
     <main className="h-screen bg-ide-bg text-ide-text flex items-center justify-center p-6">
-      <form onSubmit={connect} className="w-full max-w-md bg-ide-sidebar p-6 rounded-lg space-y-4">
+      <div className="w-full max-w-md bg-ide-sidebar p-6 rounded-lg space-y-4">
         <h1 className="text-xl font-semibold">Choose a challenge</h1>
-        <p className="text-sm text-ide-textMuted">Enter AGENT_API_TOKEN from coding-agent/.env. It stays in this page's memory.</p>
-        <input aria-label="Agent API token" type="password" value={token} onChange={event => setToken(event.target.value)}
-          className="w-full p-2 bg-ide-bg border border-ide-border rounded" autoComplete="off" />
-        <button disabled={busy} className="px-4 py-2 bg-ide-accent text-white rounded disabled:opacity-50">{busy ? 'Loading...' : 'View challenges'}</button>
+        {!token && <a href="/agent-api/auth/google/login" className="block px-4 py-2 bg-ide-accent text-white rounded">Continue with Google</a>}
+        {!token && <EmailAuth onSignedIn={() => setToken('signed-in')} />}
+        {token && <button onClick={connect} disabled={busy} className="px-4 py-2 bg-ide-accent text-white rounded disabled:opacity-50">{busy ? 'Loading...' : 'View challenges'}</button>}
         {message && <p role="status" className="text-sm text-ide-textMuted">{message}</p>}
-      </form>
+      </div>
     </main>
   );
 
@@ -308,8 +315,8 @@ export default function WorkspaceApp() {
         </button>)}
         {sessionStorage.getItem('workspace_attempt') && <button type="button" disabled={busy} onClick={() => openChallenge(null, true)}
           className="px-4 py-2 border border-ide-border rounded disabled:opacity-50">Continue previous workspace</button>}
-        <button type="button" disabled={busy} onClick={() => { setChallenges(null); setMessage(''); }}
-          className="ml-3 px-4 py-2 border border-ide-border rounded disabled:opacity-50">Change API token</button>
+        <button type="button" disabled={busy} onClick={async () => { await fetch('/agent-api/auth/logout', { method: 'POST' }); setToken(''); setChallenges(null); sessionStorage.removeItem('workspace_attempt'); }}
+          className="ml-3 px-4 py-2 border border-ide-border rounded disabled:opacity-50">Sign out</button>
         {message && <p role="status" className="text-sm text-ide-textMuted">{message}</p>}
       </div>
     </main>

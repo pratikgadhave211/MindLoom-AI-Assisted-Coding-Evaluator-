@@ -2,3 +2,15 @@
 define subflow check mindloom input
   $rule_status = execute check_input_rules
   $jev_result = execute check_input_jev
+
+# Tool checks use this flow separately; they do not run on ordinary user input.
+define subflow check mindloom tool
+  $tool_result = execute check_tool_jev
+
+# The result is examined separately before the coding model sees it.
+define subflow check mindloom tool result
+  $output_result = execute check_tool_output_jev
+
+# Check user-facing progress and final responses.
+define subflow check mindloom response
+  $response_result = execute check_response_jev
