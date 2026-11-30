@@ -23,7 +23,6 @@ export default function Terminal({ token, attempt, agentRunning, onStateChange }
     const socket = new WebSocket(`${protocol}//${window.location.host}/agent-api/attempts/${attempt}/terminal`);
     socket.onopen = () => {
       if (disposed) { socket.close(); return; }
-      socket.send(JSON.stringify({ token }));
     };
     socket.onmessage = event => {
       const message = JSON.parse(event.data);

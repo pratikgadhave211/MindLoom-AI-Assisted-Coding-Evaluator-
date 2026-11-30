@@ -16,6 +16,14 @@ class Config:
     checkpoint_database_url: str = field(default="", repr=False)
     provider: str = "openrouter"
     fingerprint_key: str = field(default="", repr=False)
+    input_price_per_million: float | None = None
+    output_price_per_million: float | None = None
+    context_memory_enabled: bool = False
+    context_window_tokens: int = 0
+    context_output_reserve: int = 0
+    context_safety_margin: int = 0
+    context_postgres_container: str = ''
+    context_trigger_percent: int = 75
 
 
 def load_config(env_file=None):
@@ -36,6 +44,21 @@ def load_config(env_file=None):
     project = (os.environ.get("LANGSMITH_PROJECT", values.get("LANGSMITH_PROJECT")) or "default").strip()
     database_url = (os.environ.get("CHECKPOINT_DATABASE_URL", values.get("CHECKPOINT_DATABASE_URL")) or "").strip()
     fingerprint_key = (os.environ.get("AGENT_API_TOKEN", values.get("AGENT_API_TOKEN")) or "").strip()
+    def optional_price(name):
+        value = os.environ.get(name, values.get(name))
+        if value is None or not str(value).strip():
+            return None
+        import math
+        price = float(value)
+        if not math.isfinite(price) or price < 0:
+            raise ValueError(f"{name} must be a non-negative finite number.")
+        return price
+    input_price = optional_price("MODEL_INPUT_PRICE_PER_MILLION")
+    output_price = optional_price("MODEL_OUTPUT_PRICE_PER_MILLION")
+    context_memory_enabled = (os.environ.get('CONTEXT_MEMORY_ENABLED', values.get('CONTEXT_MEMORY_ENABLED')) or 'false').strip().lower() == 'true'
+    def optional_int(name, default=0):
+        value = os.environ.get(name, values.get(name))
+        return int(value) if value else default
     if not key:
         raise ValueError(f"Set {key_name} before running the agent.")
     if provider == "openrouter" and model != "openrouter/free" and not model.endswith(":free"):
@@ -44,4 +67,11 @@ def load_config(env_file=None):
         raise ValueError("Set LANGSMITH_API_KEY when tracing is enabled.")
     return Config(model=model, api_key=key, jev_api_key=jev_key, langsmith_api_key=langsmith_key,
                   langsmith_tracing=tracing, langsmith_project=project, checkpoint_database_url=database_url,
-                  provider=provider, fingerprint_key=fingerprint_key)
+                  provider=provider, fingerprint_key=fingerprint_key,
+                  input_price_per_million=input_price, output_price_per_million=output_price,
+                  context_memory_enabled=context_memory_enabled,
+                  context_window_tokens=optional_int('CONTEXT_WINDOW_TOKENS'),
+                  context_output_reserve=optional_int('CONTEXT_OUTPUT_RESERVE'),
+                  context_safety_margin=optional_int('CONTEXT_SAFETY_MARGIN'),
+                  context_postgres_container=(os.environ.get('CONTEXT_POSTGRES_CONTAINER', values.get('CONTEXT_POSTGRES_CONTAINER')) or '').strip(),
+                  context_trigger_percent=optional_int('CONTEXT_TRIGGER_PERCENT', 75))

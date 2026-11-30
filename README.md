@@ -1,10 +1,10 @@
-# Mindthread
+# MindLoom
 
 **AI-Assisted Coding Evaluator**
 
-Mindthread is a local prototype for exploring how developers work with an AI coding agent. A user opens a broken project in a browser IDE, works on it with the agent, and can inspect the agent's tool activity. The planned evaluation layer will assess the submitted solution and provide evidence-based feedback on how the user guided and verified the agent.
+MindLoom is a local prototype for exploring how developers work with an AI coding agent. A user opens a coding challenge in a browser IDE, works on an isolated copy with the agent, and submits it for correctness checks and evidence-based feedback.
 
-> **Status:** The IDE, coding agent, workspace tools, and chat history are prototypes. Submission scoring, an AI judge, and the evaluation report are planned; they are not implemented yet.
+> **Status:** The IDE, coding agent, guardrails, live predictometer, submission checks, and report are prototypes. Individual user accounts and production multi-user isolation are not yet implemented.
 
 ## What works today
 
@@ -14,6 +14,7 @@ Mindthread is a local prototype for exploring how developers work with an AI cod
 - PostgreSQL-backed conversation checkpoints and saved chat events.
 - Tool progress and occasional model-generated updates in the chat when the model provides them.
 - Optional Jev prompt checks and LangSmith tracing. Model providers include NVIDIA, Groq, and OpenRouter.
+- A challenge selection flow, experimental predictometer, submission checks and process feedback.
 
 ## Architecture
 
@@ -28,19 +29,37 @@ Browser IDE ──→ Agent API ──→ LangGraph ──→ Model provider
                        chat and checkpoints       files and packages
 ```
 
-Workspace files and installed dependencies live in Docker volumes, not PostgreSQL. The current prototype uses the broken Flaskr blog in `broken-repos/broken-flaskr-blog` as its challenge template.
+Workspace files and installed dependencies live in Docker volumes, not PostgreSQL. The current challenge API exposes the Flaskr secure-search challenge in `broken-repos/flaskr-secure-search`.
 
 ## Project layout
 
 ```text
-mindthread/
-├── coding-agent/          # Agent, FastAPI service, tools and tests
-├── cloud-ide-reference/   # Browser IDE and its source repository
-├── broken-repos/          # Challenge templates
-├── challenge-sources/     # Upstream sources and challenge author notes
-├── docs/                  # Project notes and plans
-└── Dockerfile.code-server # Base for the local workspace image
+MindLoom/
+├── coding-agent/                    # Python agent, API, challenge definitions and tests
+│   ├── src/coding_agent/
+│   │   ├── graph.py                 # Connects the LangGraph nodes
+│   │   ├── nodes/                   # Individual graph steps
+│   │   ├── runtime/                 # Model, validation, progress and tracing helpers
+│   │   ├── tools/                   # Tool definitions and workspace operations
+│   │   ├── safety/                  # PII and guardrail implementations
+│   │   ├── context/                 # Experimental context and memory handling
+│   │   ├── evaluation/              # Predictometer and submission evaluation
+│   │   └── _compat/                 # Earlier import paths retained for compatibility
+│   ├── challenges/                  # Challenge question, checks and rubric
+│   ├── guardrails/                  # NeMo flows and policies
+│   ├── docker/                      # Workspace image definition
+│   ├── docs/                        # Agent documentation and archived plans
+│   ├── experiments/                 # Local experiments and benchmarks
+│   └── tests/                       # Backend checks
+├── cloud-ide-reference/             # Browser IDE and its application code
+├── broken-repos/                    # Challenge templates
+├── challenge-sources/               # Upstream sources and challenge author notes
+├── docs/                            # Project notes and plans
+├── infrastructure/legacy-code-server/ # Earlier source-based IDE experiment
+└── Dockerfile.code-server           # Base for the local workspace image
 ```
+
+The source-root files such as `agent.py`, `api.py` and `graph.py` remain the application entry points. The `_compat/` modules preserve older imports while the implementations live in the folders above. Credentials, environments and workspace volumes remain in their existing locations.
 
 ## Local setup
 
@@ -129,7 +148,7 @@ node --test src/agentStream.test.js src/workspaceApi.test.js
 
 ## Evaluation roadmap
 
-The intended evaluator will collect attempt evidence, run tests on a submitted snapshot in a separate environment, and produce an explainable report. Planned dimensions include solution correctness, how a user frames and steers the task, and how they review and verify agent output. The judge and rubric need validation against human-reviewed examples before their scores can be considered reliable.
+The prototype collects attempt evidence, runs checks on a submitted snapshot and produces correctness results with process feedback. The judge and rubric need validation against human-reviewed examples before their scores can be considered reliable.
 
 ## Current limitations
 
@@ -137,7 +156,7 @@ The intended evaluator will collect attempt evidence, run tests on a submitted s
 - Workspace containers use Docker's shared network bridge and can reach the network; separate volumes do not provide network isolation. Additional isolation is needed before running untrusted users' code publicly.
 - Commands have a 120-second timeout, and workspace volume disk usage is not currently capped. Python target-folder installs do not support every editable-install or `.pth`-based package workflow.
 - `run_tests` currently runs `python -m pytest -q`; it does not automatically select test commands for other project types.
-- The agent limits each prompt to 25 model calls; there is no separate tool-call limit. Model availability, tool-call behavior, and progress messages are not guaranteed.
-- The repository contains nested Git repositories. Before publishing, decide whether to keep them as separate repositories or include their source in one repository. `.gitignore` does not untrack files that are already tracked.
+- The agent requests continuation after 25 model calls or 50 tool calls per allowance. Model availability, tool-call behavior, and progress messages are not guaranteed.
+- Context compaction and pgvector memory are experimental and disabled by default. The current API uses a shared token, not user-specific authorization.
 
 Never commit API keys, database passwords, local tokens, or private workspace data. Review tracked files and repository history before pushing.

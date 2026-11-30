@@ -112,6 +112,8 @@ function ChatConversation({ token, attempt, chat, canStart, onRunningChange, onB
   const watching = useRef(false);
   const historyLost = useRef(false);
   const [pending, setPending] = useState(null);
+  const [approval, setApproval] = useState(null);
+  const [approving, setApproving] = useState(false);
   const pendingKey = `agent-request-${attempt}-${chat}`;
   const recoveredRequest = useRef('');
 
@@ -124,6 +126,8 @@ function ChatConversation({ token, attempt, chat, canStart, onRunningChange, onB
         await streamTurn(token, attempt, turnId, cursor.current, event => {
           if (event.id) cursor.current = event.id;
           if (event.type === 'error' && event.message === 'Chat history could not be saved.') historyLost.current = true;
+          if (event.type === 'approval_required') setApproval(event);
+          if (event.type === 'approval_resolved') setApproval(null);
           setMessages(items => appendTimelineEvent(items, turnId, event));
           if (event.type === 'turn_finished') completed.current = true;
         }, chat);
@@ -160,6 +164,7 @@ function ChatConversation({ token, attempt, chat, canStart, onRunningChange, onB
       if (cancelled) return;
       setLoading(false);
       setMessages(history.messages);
+      setApproval(history.pending_approval || null);
       if (history.workspace_busy && history.active_chat && history.active_chat !== chat) {
         onRunningChange(true);
         onOtherRunning(history.active_chat);
@@ -266,12 +271,35 @@ function ChatConversation({ token, attempt, chat, canStart, onRunningChange, onB
     submitRequest(request);
   }
 
+  async function decideApproval(approved) {
+    if (!approval || !turn || approving) return;
+    setApproving(true);
+    try {
+      await createWorkspaceApi(token).decideApproval(attempt, chat, turn, approval.call_id, approval.approval_id, approved);
+      setApproval(null);
+    } catch (problem) {
+      setError(problem.message || 'Could not record the approval decision.');
+    } finally {
+      setApproving(false);
+    }
+  }
+
   return (
     <>
       <div className="flex-1 overflow-auto p-3 space-y-3" aria-live="polite">
         {messages.map((message, index) => <div key={index} className="text-sm whitespace-pre-wrap break-words">
           <strong>{message.role === 'user' ? 'You' : message.role === 'tool' ? 'Tool' : message.role === 'error' ? 'Error' : 'Agent'}: </strong>{message.content}
         </div>)}
+        {approval && <div className="text-sm border border-ide-border rounded p-3 space-y-2">
+          <strong>Agent requests approval</strong>
+          <p>{approval.reason}</p>
+          {approval.kind !== 'continuation' && <><p>Tool: {approval.name}</p>
+          <pre className="whitespace-pre-wrap break-all">{JSON.stringify(approval.args, null, 2)}</pre></>}
+          <div className="flex gap-2">
+            <button type="button" disabled={approving} onClick={() => decideApproval(true)}>{approval.kind === 'continuation' ? 'Continue' : 'Approve'}</button>
+            <button type="button" disabled={approving} onClick={() => decideApproval(false)}>{approval.kind === 'continuation' ? 'Stop' : 'Reject'}</button>
+          </div>
+        </div>}
         {running && <p className="text-xs text-ide-textMuted">Agent turn in progress. Closing this page does not stop it.</p>}
         {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
         {pending && error && <button className="underline text-sm" onClick={() => submitRequest(pending)}>Retry request</button>}

@@ -126,19 +126,23 @@ def test_model_uses_search_and_read_results(tmp_path):
     assert "authenticate_user" in results[2].content
 
 
-def test_loop_stops_at_model_limit(tmp_path):
+def test_loop_requests_continuation_at_model_limit(tmp_path, monkeypatch):
+    from coding_agent import graph as graph_module
     from coding_agent.graph import build_graph
+    monkeypatch.setattr(graph_module, "record_failure", lambda *args: {})
 
     message = AIMessage(content="", tool_calls=[{"name": "list_files", "args": {"path": "."}, "id": "one"}])
     model = FakeModel(message)
     result = build_graph(model, workspace=tmp_path).invoke({"prompt": "List files"})
     assert model.calls == 25
-    assert "limit" in result["error"].lower()
+    assert result["__interrupt__"][0].value["kind"] == "continuation"
 
 
 def test_tool_errors_and_unavailable_tools_are_returned(tmp_path):
     from coding_agent.graph import build_graph
     from langchain_core.messages import ToolMessage
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.types import Command
 
     class Model:
         def __init__(self):
@@ -154,7 +158,10 @@ def test_tool_errors_and_unavailable_tools_are_returned(tmp_path):
             return AIMessage(content="Cannot run tests.")
 
     model = Model()
-    result = build_graph(model, workspace=tmp_path).invoke({"prompt": "Run tests"})
+    graph = build_graph(model, workspace=tmp_path, checkpointer=InMemorySaver())
+    options = {"configurable": {"thread_id": "tests-approval"}}
+    graph.invoke({"prompt": "Run tests"}, options)
+    result = graph.invoke(Command(resume={"call_id": "two", "approved": True}), options)
     results = [message for message in model.messages[-1] if isinstance(message, ToolMessage)]
     assert len(results) == 2
     assert "not implemented" in results[1].content.lower()

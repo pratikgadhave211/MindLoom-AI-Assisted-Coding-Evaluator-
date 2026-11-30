@@ -42,7 +42,7 @@ def test_model_error_logs_provider_details_without_headers_or_secrets(capsys):
 
 
 def test_known_keys_are_redacted_from_logged_content(monkeypatch, capsys):
-    from coding_agent.diagnostics import log_event
+    from coding_agent.runtime.diagnostics import log_event
     monkeypatch.setenv('OPENROUTER_API_KEY', 'known-test-key-12345')
     log_event('tool result', {'content': 'value known-test-key-12345'})
     output = capsys.readouterr().out

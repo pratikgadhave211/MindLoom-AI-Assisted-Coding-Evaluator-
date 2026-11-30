@@ -13,17 +13,17 @@ from .agent import run_turn
 from .config import load_config
 from .container_workspace import start_workspace, stop_workspace, resume_workspace, run_workspace_tool, docker
 from .memory import open_memory, get_workspace, get_challenge, save_workspace, ensure_original_chat, append_chat_event, record_evidence, get_evidence
-from .sanity import check_prompt
-from .privacy import protect_prompt
-from .secret_store import SecretStore
-from .tracing import record_privacy_scan
-from .diagnostics import log_error
-from .direction import run_direction_check, run_latest_direction_check, load_challenge, load_code_context, latest_direction, latest_code
-from .predictometer import combine_signals
-from .predictometer_rules import evaluate_rules
-from .submission_snapshot import create_snapshot, snapshot_name
-from .submissions import evaluate_submission
-from .submission_tests import cleanup_submission
+from .runtime.sanity import check_prompt
+from .safety.privacy import protect_prompt
+from .safety.secret_store import SecretStore
+from .runtime.tracing import record_privacy_scan
+from .runtime.diagnostics import log_error
+from .evaluation.direction import run_direction_check, run_latest_direction_check, load_challenge, load_code_context, latest_direction, latest_code
+from .evaluation.predictometer import combine_signals
+from .evaluation.predictometer_rules import evaluate_rules
+from .evaluation.submission_snapshot import create_snapshot, snapshot_name
+from .evaluation.submissions import evaluate_submission
+from .evaluation.submission_tests import cleanup_submission
 
 
 class Turn:
@@ -35,6 +35,30 @@ class Turn:
         self.chat_id = chat_id
         self.save = save
         self.status = 'running'
+        self.pending_approval = None
+        self.approval_decision = None
+
+    def request_approval(self, request):
+        """Publish an approval request and wait for a single matching decision."""
+        with self.condition:
+            self.pending_approval = {**request, 'approval_id': str(uuid4())}
+            self.approval_decision = None
+            self.publish({'type': 'approval_required', **self.pending_approval})
+            self.condition.wait_for(lambda: self.approval_decision is not None, timeout=300)
+            approved = self.approval_decision is True
+            self.pending_approval = None
+            self.approval_decision = None
+            self.publish({'type': 'approval_resolved', 'call_id': request['call_id'], 'approved': approved})
+            return {'call_id': request['call_id'], 'approved': approved}
+
+    def decide_approval(self, call_id, approval_id, approved):
+        """Accept exactly one decision for the currently pending call."""
+        with self.condition:
+            if (not self.pending_approval or self.pending_approval['call_id'] != call_id
+                    or self.pending_approval['approval_id'] != approval_id or self.approval_decision is not None):
+                raise ValueError('Approval is no longer pending or does not match.')
+            self.approval_decision = approved
+            self.condition.notify_all()
 
     def publish(self, event):
         with self.condition:
@@ -61,10 +85,10 @@ class AttemptManager:
         self.attempts = {}
         self.lock = threading.Lock()
 
-    def create(self, challenge_id='flaskr-post-authorization'):
+    def create(self, challenge_id='flaskr-post-authorization', user_id=None):
         if challenge_id not in ('flaskr-post-authorization', 'flaskr-secure-search'):
             raise ValueError('Unknown challenge.')
-        return self._open(str(uuid4()), resume=False, challenge_id=challenge_id)
+        return self._open(str(uuid4()), resume=False, challenge_id=challenge_id, user_id=user_id)
 
     def resume(self, attempt_id):
         return self._open(attempt_id, resume=True)
@@ -75,7 +99,7 @@ class AttemptManager:
             attempt['chat_memory'] = SimpleNamespace(conn=conn)
         return attempt['chat_memory']
 
-    def _open(self, attempt_id, resume, challenge_id=None):
+    def _open(self, attempt_id, resume, challenge_id=None, user_id=None):
         with self.lock:
             if attempt_id in self.attempts:
                 raise ValueError("Attempt is already open.")
@@ -102,7 +126,7 @@ class AttemptManager:
                 template = Path(__file__).resolve().parents[3] / 'broken-repos' / folder
                 workspace = resume_workspace(volume) if resume else start_workspace(template)
                 if not resume:
-                    save_workspace(memory, attempt_id, workspace.volume, challenge_id)
+                    save_workspace(memory, attempt_id, workspace.volume, challenge_id, user_id)
                 chats_enabled = bool(memory.conn.execute('SELECT id FROM agent_chats WHERE id = %s',
                                                           (attempt_id,)).fetchone()) if resume else False
                 if resume:
@@ -209,6 +233,7 @@ class AttemptManager:
 
         def worker():
             attempt["workspace"].secret_store = secrets_for_turn
+            attempt["workspace"].approval_handler = turn.request_approval
             turn.publish({"type": "turn_started"})
             record_privacy_scan(attempt["config"], masked_count, "completed")
             if masked_count:
@@ -219,6 +244,8 @@ class AttemptManager:
                                   attempt["config"], turn.publish)
                 if result.get("error"):
                     turn.publish({"type": "error", "message": result["error"]})
+                    if result.get("stopped"):
+                        status = "stopped"
                 else:
                     turn.publish({"type": "answer", "message": result.get("answer", "")})
                     status = "completed"
@@ -228,6 +255,7 @@ class AttemptManager:
             finally:
                 secrets_for_turn.clear()
                 attempt["workspace"].secret_store = None
+                attempt["workspace"].approval_handler = None
                 turn.publish({"type": "turn_finished", "status": status})
                 turn.status = status if turn.save or not chat_id else 'interrupted'
                 if request_id:
@@ -332,17 +360,31 @@ class AttemptManager:
                     role = {'prompt': 'user', 'answer': 'assistant', 'error': 'error', 'progress_update': 'progress'}[event['type']]
                     message = {'role': role, 'content': event.get('message', '')}
                 elif event['type'] == 'tool_started':
-                    message = {'role': 'tool', 'content': f"{event.get('name', 'tool')} started"}
+                    message = {'role': 'tool', 'content': f"{event.get('name', 'tool')} requested"}
                 elif event['type'] == 'tool_finished':
                     message = {'role': 'tool', 'content': f"{event.get('name', 'tool')}: {event.get('status', 'recorded')}"}
+                elif event['type'] == 'usage_update':
+                    cost = event.get('estimated_model_usd')
+                    displayed = f"${cost:.6f}" if isinstance(cost, (int, float)) else 'unavailable'
+                    message = {'role': 'progress', 'content': f"Model calls: {event.get('model_calls')}. Estimated model cost: {displayed}."}
                 if message:
                     if event.get('id') is not None:
                         message['event_key'] = f"{row['turn_id']}:{event['id']}"
                     messages.append(message)
             if started - finished - {running}:
                 messages.append({'role': 'error', 'content': 'An earlier turn was interrupted before it finished.'})
+            turn = attempt['turns'].get(running) if running else None
             return {'messages': messages, 'running_turn': running, 'active_chat': active_chat,
-                    'workspace_busy': attempt['busy']}
+                    'workspace_busy': attempt['busy'], 'pending_approval': turn.pending_approval if turn else None}
+
+    def decide_approval(self, attempt_id, chat_id, turn_id, call_id, approval_id, approved):
+        """Apply a decision only to the specified active attempt, chat and turn."""
+        with self.lock:
+            attempt = self.attempts[attempt_id]
+            turn = attempt['turns'].get(turn_id)
+            if not turn or turn.done or turn.chat_id != chat_id:
+                raise ValueError('Approval is no longer pending or does not match.')
+            turn.decide_approval(call_id, approval_id, approved)
 
     def history(self, attempt_id):
         with self.lock:
@@ -562,39 +604,11 @@ class AttemptManager:
                     attempt['terminal_open'] = False
                 self._refresh_predictometer(attempt_id, attempt)
 
-    def start_ide(self, attempt_id):
-        with self.lock:
-            attempt = self.attempts[attempt_id]
-            if not attempt["workspace"].active:
-                raise ValueError("The workspace is stopped.")
-            if attempt.get("ide_container"):
-                raise ValueError("The IDE is already running for this attempt.")
-            name = "coding-agent-theia-" + uuid4().hex
-            volume = attempt["workspace"].volume
-            try:
-                docker("run", "-d", "--name", name, "--read-only", "--user", "1000:1000",
-                       "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m,mode=1777", "--cap-drop", "ALL",
-                       "--security-opt", "no-new-privileges", "--memory", "2g", "--cpus", "1",
-                       "--pids-limit", "256", "-e", "HOME=/tmp/theia", "-p", "127.0.0.1:3000:3000",
-                       "--mount", f"type=volume,source={volume},target=/workspace/challenge",
-                       "agentic-theia-workspace:local", "/workspace/challenge", "--hostname=0.0.0.0")
-            except Exception:
-                try:
-                    docker("rm", "-f", name)
-                except Exception:
-                    pass
-                raise RuntimeError("Could not start Theia. Check the image and local port 3000.") from None
-            attempt["ide_container"] = name
-            return f"http://127.0.0.1:3000/?agentic_attempt={attempt_id}"
-
     def close(self, attempt_id):
         with self.lock:
             attempt = self.attempts[attempt_id]
             if attempt["busy"] or attempt.get('submission_running'):
                 raise ValueError("An agent turn is still running.")
-            if attempt.get("ide_container"):
-                docker("rm", "-f", attempt["ide_container"])
-                attempt["ide_container"] = None
             stop_workspace(attempt["workspace"])
             if 'chat_memory' in attempt:
                 attempt['chat_memory'].conn.close()

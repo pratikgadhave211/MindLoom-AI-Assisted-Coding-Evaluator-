@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 from types import SimpleNamespace
 
-from coding_agent import tracing
+from coding_agent.runtime import tracing
 
 
 def test_privacy_trace_contains_only_safe_scan_metadata(monkeypatch):

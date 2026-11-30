@@ -2,7 +2,7 @@ import pytest
 
 
 def test_jev_receives_prompt_and_returns_score(monkeypatch):
-    from coding_agent.jev import check_input_safety
+    from coding_agent.runtime.jev import check_input_safety
 
     class Response:
         def raise_for_status(self):
@@ -18,13 +18,13 @@ def test_jev_receives_prompt_and_returns_score(monkeypatch):
         assert json["questions"]["security_risk"]["type"] == "noul"
         return Response()
 
-    monkeypatch.setattr("coding_agent.jev.httpx.post", fake_post)
+    monkeypatch.setattr("coding_agent.runtime.jev.httpx.post", fake_post)
     assert check_input_safety("Find the bug", "fake-key") == 0.96
 
 
 @pytest.mark.parametrize("score", [None, -1, 2, "bad", True])
 def test_jev_rejects_invalid_score(monkeypatch, score):
-    from coding_agent.jev import check_input_safety
+    from coding_agent.runtime.jev import check_input_safety
 
     class Response:
         def raise_for_status(self):
@@ -33,6 +33,6 @@ def test_jev_rejects_invalid_score(monkeypatch, score):
         def json(self):
             return {"answers": {"security_risk": {"noul": score}}}
 
-    monkeypatch.setattr("coding_agent.jev.httpx.post", lambda *args, **kwargs: Response())
+    monkeypatch.setattr("coding_agent.runtime.jev.httpx.post", lambda *args, **kwargs: Response())
     with pytest.raises(ValueError):
         check_input_safety("hello", "fake-key")

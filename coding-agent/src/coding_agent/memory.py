@@ -4,6 +4,7 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from psycopg.types.json import Jsonb
+from .database.migrate import apply_migrations
 
 
 @contextmanager
@@ -12,30 +13,7 @@ def open_memory(database_url, thread_id):
     with PostgresSaver.from_conn_string(database_url) as memory:
         memory.serde = JsonPlusSerializer(allowed_msgpack_modules=None)
         memory.setup()
-        memory.conn.execute(
-            "CREATE TABLE IF NOT EXISTS agent_workspaces (thread_id text PRIMARY KEY, volume text NOT NULL)"
-        )
-        memory.conn.execute("ALTER TABLE agent_workspaces ADD COLUMN IF NOT EXISTS challenge_id text NOT NULL DEFAULT 'flaskr-post-authorization'")
-        memory.conn.execute("""CREATE TABLE IF NOT EXISTS submissions (
-            id text PRIMARY KEY, attempt_id text NOT NULL REFERENCES agent_workspaces(thread_id) ON DELETE CASCADE,
-            request_id text NOT NULL, snapshot text, status text NOT NULL, report jsonb,
-            created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (attempt_id, request_id))""")
-        memory.conn.execute("""CREATE TABLE IF NOT EXISTS agent_chats (
-            id text PRIMARY KEY, attempt_id text NOT NULL REFERENCES agent_workspaces(thread_id) ON DELETE CASCADE,
-            title text NOT NULL DEFAULT 'New chat', created_at timestamptz NOT NULL DEFAULT now())""")
-        memory.conn.execute("""CREATE TABLE IF NOT EXISTS agent_chat_events (
-            id bigserial PRIMARY KEY, chat_id text NOT NULL REFERENCES agent_chats(id) ON DELETE CASCADE,
-            turn_id text NOT NULL, event jsonb NOT NULL)""")
-        memory.conn.execute("""CREATE TABLE IF NOT EXISTS agent_requests (
-            request_id text PRIMARY KEY, attempt_id text NOT NULL REFERENCES agent_workspaces(thread_id) ON DELETE CASCADE,
-            chat_id text NOT NULL REFERENCES agent_chats(id) ON DELETE CASCADE,
-            prompt text NOT NULL, turn_id text NOT NULL, status text NOT NULL)""")
-        memory.conn.execute("ALTER TABLE agent_requests ADD COLUMN IF NOT EXISTS prompt_fingerprint text")
-        memory.conn.execute("""CREATE TABLE IF NOT EXISTS predictometer_events (
-            id bigserial PRIMARY KEY,
-            attempt_id text NOT NULL REFERENCES agent_workspaces(thread_id) ON DELETE CASCADE,
-            event_key text NOT NULL, event jsonb NOT NULL,
-            created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (attempt_id, event_key))""")
+        apply_migrations(memory.conn)
         row = memory.conn.execute(
             "SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS locked", (thread_id,)
         ).fetchone()
@@ -52,9 +30,9 @@ def get_workspace(memory, thread_id):
     return row["volume"] if row else None
 
 
-def save_workspace(memory, thread_id, volume, challenge_id='flaskr-post-authorization'):
-    memory.conn.execute("INSERT INTO agent_workspaces (thread_id, volume, challenge_id) VALUES (%s, %s, %s)",
-                        (thread_id, volume, challenge_id))
+def save_workspace(memory, thread_id, volume, challenge_id='flaskr-post-authorization', user_id=None):
+    memory.conn.execute("INSERT INTO agent_workspaces (thread_id, volume, challenge_id, user_id) VALUES (%s, %s, %s, %s)",
+                        (thread_id, volume, challenge_id, user_id))
 
 
 def get_challenge(memory, thread_id):
@@ -63,8 +41,10 @@ def get_challenge(memory, thread_id):
 
 
 def append_chat_event(memory, chat_id, turn_id, event):
-    memory.conn.execute('INSERT INTO agent_chat_events (chat_id, turn_id, event) VALUES (%s, %s, %s)',
-                        (chat_id, turn_id, Jsonb(event)))
+    # The database ID lets a memory cite the exact saved event later.
+    row = memory.conn.execute('INSERT INTO agent_chat_events (chat_id, turn_id, event) VALUES (%s, %s, %s) RETURNING id',
+                              (chat_id, turn_id, Jsonb(event))).fetchone()
+    return row['id']
 
 
 def record_evidence(memory, attempt_id, event_key, event):
