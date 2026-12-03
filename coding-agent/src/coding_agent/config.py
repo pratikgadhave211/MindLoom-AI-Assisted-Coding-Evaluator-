@@ -14,6 +14,7 @@ class Config:
     langsmith_tracing: bool = False
     langsmith_project: str = "default"
     checkpoint_database_url: str = field(default="", repr=False)
+    redis_url: str = field(default="redis://127.0.0.1:16379/0", repr=False)
     provider: str = "openrouter"
     fingerprint_key: str = field(default="", repr=False)
     input_price_per_million: float | None = None
@@ -67,6 +68,7 @@ def load_config(env_file=None):
         raise ValueError("Set LANGSMITH_API_KEY when tracing is enabled.")
     return Config(model=model, api_key=key, jev_api_key=jev_key, langsmith_api_key=langsmith_key,
                   langsmith_tracing=tracing, langsmith_project=project, checkpoint_database_url=database_url,
+                  redis_url=(os.environ.get('REDIS_URL', values.get('REDIS_URL')) or 'redis://127.0.0.1:16379/0').strip(),
                   provider=provider, fingerprint_key=fingerprint_key,
                   input_price_per_million=input_price, output_price_per_million=output_price,
                   context_memory_enabled=context_memory_enabled,

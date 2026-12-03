@@ -66,6 +66,7 @@ def test_events_are_streamed_with_names_and_support_reconnect():
     headers = {"Authorization": "Bearer test", "Last-Event-ID": "1"}
     response = client.get("/attempts/a/turns/t/events", headers=headers)
     assert response.status_code == 200
+    assert response.headers['x-accel-buffering'] == 'no'
     assert "event: tool_started" not in response.text
     assert "event: tool_finished" in response.text
     assert '"name": "read_file"' in response.text

@@ -308,7 +308,7 @@ function ChatConversation({ token, attempt, chat, canStart, onRunningChange, onB
       <form onSubmit={send} className="p-3 border-t border-ide-border space-y-2">
         <textarea aria-label="Agent prompt" value={prompt} onChange={event => setPrompt(event.target.value)}
           className="w-full p-2 bg-ide-bg border border-ide-border rounded text-sm" placeholder="Ask the agent about this project..." />
-        <button disabled={loading || running || !prompt.trim()} className="px-3 py-1 rounded bg-ide-accent text-white disabled:opacity-50">Send</button>
+        <button disabled={loading || running || !prompt.trim()} className="px-3 py-1 rounded bg-ide-accent text-ide-bg disabled:opacity-50">Send</button>
       </form>
     </>
   );

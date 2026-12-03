@@ -37,9 +37,11 @@ def test_terminal_rejects_unknown_attempt():
         assert socket.receive_json()['type'] == 'error'
 
 
-def test_open_terminal_prevents_agent_turns_and_editor_saves():
-    from coding_agent.attempts import AttemptManager
-    manager = AttemptManager()
+def test_open_terminal_prevents_agent_turns_and_editor_saves(monkeypatch):
+    from coding_agent import attempts
+    # This test checks terminal conflicts, not the separate privacy model.
+    monkeypatch.setattr(attempts, 'protect_prompt', lambda prompt, secret_store: (prompt, 0))
+    manager = attempts.AttemptManager()
     manager.attempts['a'] = {'workspace': SimpleNamespace(active=True), 'busy': False, 'terminal_open': True}
     with pytest.raises(ValueError, match='terminal'):
         manager.start_turn('a', 'change a file')

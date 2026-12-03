@@ -1,0 +1,27 @@
+_format_version: '3.0'
+
+services:
+  - name: mindloom-api
+    url: http://host.docker.internal:8000
+    read_timeout: 360000
+    routes:
+      - name: mindloom-api-route
+        paths:
+          - /agent-api
+        strip_path: true
+    plugins:
+      - name: session-auth
+        config:
+          auth_url: http://host.docker.internal:8000
+      - name: token-bucket
+        config:
+          redis_host: rate-limit-redis
+          # Development starting values; change after measuring real traffic.
+          login_capacity: 10
+          login_rate: 0.2
+          agent_capacity: 20
+          agent_rate: 0.5
+          submission_capacity: 10
+          submission_rate: 0.2
+          default_capacity: 120
+          default_rate: 2

@@ -28,3 +28,5 @@ def search_files(workspace: Path, query: str, path: str) -> str:
 def edit_file(workspace: Path, path: str, old_text: str, new_text: str) -> str:
     """Replace one exact, unique piece of text in an existing workspace file."""
     return workspace_core.edit_file(workspace, path, old_text, new_text)
+                              
+                               

@@ -23,7 +23,7 @@ export default function CodeEditor({ file, content, onChange, onSave, onCursorCh
   const handleMount = useCallback((editor, monaco) => {
     editorRef.current = editor;
 
-    // Define the Catppuccin Mocha inspired theme
+    // Define the MindLoom editor theme
     monaco.editor.defineTheme('cloud-ide-dark', {
       base: 'vs-dark',
       inherit: true,
@@ -42,26 +42,26 @@ export default function CodeEditor({ file, content, onChange, onSave, onCursorCh
         { token: 'delimiter', foreground: '9399b2' },
       ],
       colors: {
-        'editor.background': '#1e1e2e',
-        'editor.foreground': '#cdd6f4',
-        'editor.lineHighlightBackground': '#313244',
-        'editor.selectionBackground': '#45475a',
-        'editor.inactiveSelectionBackground': '#31324480',
+        'editor.background': '#10110f',
+        'editor.foreground': '#f1f1eb',
+        'editor.lineHighlightBackground': '#272b22',
+        'editor.selectionBackground': '#404638',
+        'editor.inactiveSelectionBackground': '#272b2280',
         'editorCursor.foreground': '#f5e0dc',
-        'editorWhitespace.foreground': '#31324450',
-        'editorIndentGuide.background': '#31324480',
-        'editorIndentGuide.activeBackground': '#45475a',
-        'editorLineNumber.foreground': '#6c7086',
-        'editorLineNumber.activeForeground': '#cdd6f4',
-        'editor.selectionHighlightBackground': '#45475a40',
-        'editorBracketMatch.background': '#45475a50',
-        'editorBracketMatch.border': '#89b4fa50',
-        'editorWidget.background': '#181825',
-        'editorSuggestWidget.background': '#181825',
-        'editorSuggestWidget.border': '#313244',
-        'editorSuggestWidget.selectedBackground': '#313244',
-        'list.hoverBackground': '#313244',
-        'minimap.background': '#181825',
+        'editorWhitespace.foreground': '#272b2250',
+        'editorIndentGuide.background': '#272b2280',
+        'editorIndentGuide.activeBackground': '#404638',
+        'editorLineNumber.foreground': '#8b9181',
+        'editorLineNumber.activeForeground': '#f1f1eb',
+        'editor.selectionHighlightBackground': '#40463840',
+        'editorBracketMatch.background': '#40463850',
+        'editorBracketMatch.border': '#c6f43250',
+        'editorWidget.background': '#171915',
+        'editorSuggestWidget.background': '#171915',
+        'editorSuggestWidget.border': '#272b22',
+        'editorSuggestWidget.selectedBackground': '#272b22',
+        'list.hoverBackground': '#272b22',
+        'minimap.background': '#171915',
       }
     });
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createWorkspaceApi } from '../workspaceApi';
 
-export default function SubmissionReport({ token, attempt, submissionId, onClose }) {
+export default function SubmissionReport({ token, attempt, submissionId, onClose, fromProfile = false }) {
   const [submission, setSubmission] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -15,7 +15,8 @@ export default function SubmissionReport({ token, attempt, submissionId, onClose
     let timer;
     async function refresh() {
       try {
-        const result = await createWorkspaceApi(token).submission(attempt, submissionId);
+        const api = createWorkspaceApi(token);
+        const result = fromProfile ? await api.profileReport(submissionId) : await api.submission(attempt, submissionId);
         if (cancelled) return;
         setSubmission(result);
         setError('');
@@ -26,7 +27,7 @@ export default function SubmissionReport({ token, attempt, submissionId, onClose
     }
     refresh();
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [token, attempt, submissionId]);
+  }, [token, attempt, submissionId, fromProfile]);
 
   const report = submission?.report;
   const status = { preparing: 'Preparing submission…', running: 'Preparing submission…', testing: 'Running challenge checks…',

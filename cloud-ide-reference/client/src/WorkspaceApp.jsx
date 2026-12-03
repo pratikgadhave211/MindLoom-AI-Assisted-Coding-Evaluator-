@@ -8,10 +8,15 @@ import SubmissionReport from './components/SubmissionReport';
 import { createWorkspaceApi, listWorkspace } from './workspaceApi';
 import { sessionFetch } from './sessionFetch';
 import EmailAuth from './components/EmailAuth';
+import Loading from './components/Loading';
+import './product.css';
 
 export default function WorkspaceApp() {
-  const [token, setToken] = useState('');
-  const [challenges, setChallenges] = useState(null);
+  const [token, setToken] = useState(null);
+  const [openingLink, setOpeningLink] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return Boolean(params.get('attempt') || params.get('challenge'));
+  });
   const [attempt, setAttempt] = useState('');
   const [files, setFiles] = useState({});
   const [versions, setVersions] = useState({});
@@ -32,15 +37,34 @@ export default function WorkspaceApp() {
   const modifiedRef = useRef(modified);
   const savedContents = useRef({});
   const openingFiles = useRef(new Set());
+  const openedFromLink = useRef(false);
   filesRef.current = files;
   openFilesRef.current = openFiles;
   modifiedRef.current = modified;
 
   useEffect(() => {
     sessionFetch('/agent-api/auth/me').then(response => {
-      if (response.ok) setToken('signed-in');
-    }).catch(() => setMessage('Could not reach the sign-in service.'));
+      setToken(response.ok ? 'signed-in' : '');
+      if (!response.ok) setOpeningLink(false);
+    }).catch(() => {
+      setToken('');
+      setOpeningLink(false);
+      setMessage('Could not reach the sign-in service.');
+    });
   }, []);
+
+  useEffect(() => {
+    if (!token || openedFromLink.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const savedAttempt = params.get('attempt');
+    const challenge = params.get('challenge');
+    if (!savedAttempt && !challenge) return;
+    openedFromLink.current = true;
+    setOpeningLink(true);
+    window.history.replaceState({}, '', '/app');
+    if (savedAttempt) sessionStorage.setItem('workspace_attempt', savedAttempt);
+    openChallenge(challenge, Boolean(savedAttempt)).finally(() => setOpeningLink(false));
+  }, [token]);
 
   useEffect(() => {
     const warn = event => {
@@ -81,23 +105,6 @@ export default function WorkspaceApp() {
     checkSubmission();
     return () => { cancelled = true; clearTimeout(timer); };
   }, [attempt, submissionId, token]);
-
-  async function connect(event) {
-    event.preventDefault();
-    if (!token.trim() || busy) return;
-    setBusy(true);
-    setMessage('Loading challenges...');
-    const api = createWorkspaceApi(token.trim());
-    try {
-      const result = await api.challenges();
-      setChallenges(result.challenges);
-      setMessage('Select a challenge to open its workspace.');
-    } catch (error) {
-      setMessage(error.message || 'Could not load challenges.');
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function openChallenge(challengeId, resume = false) {
     if (busy) return;
@@ -289,59 +296,47 @@ export default function WorkspaceApp() {
     finally { setBusy(false); }
   }
 
-  if (!attempt && !challenges) return (
-    <main className="h-screen bg-ide-bg text-ide-text flex items-center justify-center p-6">
-      <div className="w-full max-w-md bg-ide-sidebar p-6 rounded-lg space-y-4">
-        <h1 className="text-xl font-semibold">Choose a challenge</h1>
-        {!token && <a href="/agent-api/auth/google/login" className="block px-4 py-2 bg-ide-accent text-white rounded">Continue with Google</a>}
-        {!token && <EmailAuth onSignedIn={() => setToken('signed-in')} />}
-        {token && <button onClick={connect} disabled={busy} className="px-4 py-2 bg-ide-accent text-white rounded disabled:opacity-50">{busy ? 'Loading...' : 'View challenges'}</button>}
-        {message && <p role="status" className="text-sm text-ide-textMuted">{message}</p>}
-      </div>
+  if (!attempt && (token === null || openingLink)) return (
+    <main className="auth-shell" aria-live="polite">
+      <div className="auth-content"><Loading message={token === null ? 'Checking your session…' : 'Opening your workspace…'} /></div>
     </main>
   );
 
   if (!attempt) return (
-    <main className="min-h-screen bg-ide-bg text-ide-text p-6">
-      <div className="max-w-3xl mx-auto space-y-5">
-        <h1 className="text-2xl font-semibold">Coding challenges</h1>
-        <p className="text-sm text-ide-textMuted">Choose a question to open its isolated workspace and coding agent.</p>
-        {challenges.length === 0 && <p>No challenges are available yet.</p>}
-        {challenges.map(challenge => <button key={challenge.id} type="button" disabled={busy}
-          onClick={() => openChallenge(challenge.id)} className="w-full text-left p-5 bg-ide-sidebar border border-ide-border rounded-lg disabled:opacity-50">
-          <span className="block font-semibold text-lg">{challenge.title}</span>
-          <span className="block mt-2 text-sm text-ide-textMuted">{challenge.summary}</span>
-          <span className="block mt-3 text-sm text-ide-accent">Open challenge →</span>
-        </button>)}
-        {sessionStorage.getItem('workspace_attempt') && <button type="button" disabled={busy} onClick={() => openChallenge(null, true)}
-          className="px-4 py-2 border border-ide-border rounded disabled:opacity-50">Continue previous workspace</button>}
-        <button type="button" disabled={busy} onClick={async () => { await fetch('/agent-api/auth/logout', { method: 'POST' }); setToken(''); setChallenges(null); sessionStorage.removeItem('workspace_attempt'); }}
-          className="ml-3 px-4 py-2 border border-ide-border rounded disabled:opacity-50">Sign out</button>
+    <main className="auth-shell">
+      <aside className="auth-visual"><a href="/" className="auth-logo"><span className="product-mark" />MindLoom<span>.</span></a><div className="auth-visual-copy"><p>YOUR NEXT ROUND STARTS HERE</p><h1>Think clearly.<br /><em>Build together.</em></h1><span>Real repositories. Your decisions. A little help from AI.</span></div><small>THE PRACTICE ROOM / MINDLOOM</small></aside>
+      <div className="auth-content"><a className="auth-back" href="/">← Back to MindLoom</a><section className="auth-card">
+        <p className="auth-eyebrow">MINDLOOM / YOUR SPACE</p>
+        <h1>Ready to get <em>building?</em></h1>
+        <p className="auth-intro">Sign in and pick up where your curiosity takes you.</p>
+        {!token && <><a href="/agent-api/auth/google/login" className="auth-google"><span>G</span> Continue with Google</a><div className="auth-divider"><span />or continue with email<span /></div><EmailAuth onSignedIn={() => setToken('signed-in')} /></>}
+        {token && <div className="auth-actions"><a href="/problems" className="auth-primary">Explore challenges ↗</a><a href="/profile" className="auth-secondary">View profile ↗</a></div>}
         {message && <p role="status" className="text-sm text-ide-textMuted">{message}</p>}
-      </div>
+      </section><small>BUILD. REFLECT. REPEAT.</small></div>
     </main>
   );
 
   return (
     <main className="h-screen flex flex-col bg-ide-bg text-ide-text">
-      <header className="h-12 px-4 flex items-center justify-between bg-ide-sidebar border-b border-ide-border">
-        <span className="font-semibold">Cloud IDE · Challenge workspace</span>
-        <div className="flex gap-3">
-          <button onClick={() => setAttempt('')} disabled={busy || agentRunning || terminalOpen || modified.size > 0} className="px-3 py-1 rounded border border-ide-border disabled:opacity-50">Challenges</button>
+      <header className="h-12 px-4 flex items-center justify-between gap-5 overflow-x-auto bg-ide-sidebar border-b border-ide-border">
+        <span className="font-semibold whitespace-nowrap">MindLoom <span className="text-ide-accent">/</span> Challenge workspace</span>
+        <div className="flex gap-3 shrink-0">
+          <button onClick={() => window.location.assign('/profile')} disabled={busy || agentRunning || terminalOpen || modified.size > 0} className="px-3 py-1 rounded border border-ide-border disabled:opacity-50">Profile</button>
+          <button onClick={() => window.location.assign('/problems')} disabled={busy || agentRunning || terminalOpen || modified.size > 0} className="px-3 py-1 rounded border border-ide-border disabled:opacity-50">Challenges</button>
           {previousAttempt && <button onClick={openPreviousWorkspace} disabled={busy || agentRunning || terminalOpen || modified.size > 0} className="px-3 py-1 rounded border border-ide-border disabled:opacity-50">Previous workspace</button>}
           <button onClick={refreshFiles} disabled={busy || agentRunning} className="px-3 py-1 rounded border border-ide-border disabled:opacity-50">Refresh files</button>
-          <button onClick={() => saveFile(activeFile)} disabled={!activeFile || busy || agentRunning || terminalOpen} className="px-3 py-1 rounded bg-ide-accent text-white disabled:opacity-50">Save</button>
+          <button onClick={() => saveFile(activeFile)} disabled={!activeFile || busy || agentRunning || terminalOpen} className="px-3 py-1 rounded bg-ide-accent text-ide-bg disabled:opacity-50">Save</button>
           {submissionId && <button onClick={() => setReportOpen(true)} className="px-3 py-1 rounded border border-ide-border">Report</button>}
           <button onClick={submitChallenge} disabled={busy || submissionRunning || agentRunning || terminalOpen || modified.size > 0 || question?.challenge_id !== 'flaskr-secure-search'}
             title={question?.challenge_id !== 'flaskr-secure-search' ? 'Start the new challenge before submitting.' : modified.size ? 'Save your changes before submitting.' : terminalOpen ? 'Disconnect the terminal before submitting.' : submissionRunning ? 'Wait for the current submission.' : ''}
-            className="px-3 py-1 rounded bg-ide-accent text-white disabled:opacity-50">Submit</button>
+            className="px-3 py-1 rounded bg-ide-accent text-ide-bg disabled:opacity-50">Submit</button>
         </div>
       </header>
-      <div className="flex flex-1 min-h-0">
+      <div className="flex flex-1 min-h-0 overflow-x-auto">
         <aside className="w-64 shrink-0 border-r border-ide-border overflow-auto">
           <Sidebar files={files} activeFile={activeFile} onFileSelect={openFile} section="files" readOnly />
         </aside>
-        <section className="flex flex-col flex-1 min-w-0">
+        <section className="flex flex-col flex-1 min-w-[320px]">
           <EditorTabs openFiles={openFiles} activeFile={activeFile} onTabSelect={setActiveFile} onTabClose={closeFile} modifiedFiles={modified} />
           <div className="flex-1 min-h-0 flex flex-col">
             {activeFile ? <CodeEditor file={activeFile} content={files[activeFile] ?? ''}
