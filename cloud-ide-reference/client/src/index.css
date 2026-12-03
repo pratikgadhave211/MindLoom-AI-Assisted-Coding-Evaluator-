@@ -8,12 +8,19 @@
   box-sizing: border-box;
 }
 
+button, a { transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease; }
+button:not(:disabled) { cursor: pointer; }
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible {
+  outline: 2px solid #c6f432;
+  outline-offset: 2px;
+}
+
 html, body, #root {
   height: 100%;
   width: 100%;
   overflow: hidden;
-  background: #1e1e2e;
-  color: #cdd6f4;
+  background: #0b0b0c;
+  color: #f1f1eb;
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
 }
 
@@ -26,11 +33,11 @@ html, body, #root {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #313244;
+  background: #30322d;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #45475a;
+  background: #494c42;
 }
 
 /* xterm overrides */
@@ -41,14 +48,14 @@ html, body, #root {
   width: 6px;
 }
 .xterm-viewport::-webkit-scrollbar-thumb {
-  background: #313244;
+  background: #30322d;
   border-radius: 3px;
 }
 
 /* Panel resize handles */
 [data-panel-group-direction="horizontal"] > [data-resize-handle] {
   width: 1px;
-  background: #313244;
+  background: #30322d;
   transition: all 0.2s ease;
   position: relative;
 }
@@ -61,13 +68,13 @@ html, body, #root {
   cursor: col-resize;
 }
 [data-panel-group-direction="horizontal"] > [data-resize-handle]:hover {
-  background: #89b4fa;
+  background: #c6f432;
   width: 2px;
   box-shadow: 0 0 8px rgba(137, 180, 250, 0.3);
 }
 [data-panel-group-direction="vertical"] > [data-resize-handle] {
   height: 1px;
-  background: #313244;
+  background: #30322d;
   transition: all 0.2s ease;
   position: relative;
 }
@@ -80,7 +87,7 @@ html, body, #root {
   cursor: row-resize;
 }
 [data-panel-group-direction="vertical"] > [data-resize-handle]:hover {
-  background: #89b4fa;
+  background: #c6f432;
   height: 2px;
   box-shadow: 0 0 8px rgba(137, 180, 250, 0.3);
 }
@@ -90,7 +97,7 @@ button, a, input { transition: all 0.15s ease; }
 
 /* Focus visible */
 :focus-visible {
-  outline: 1px solid #89b4fa;
+  outline: 1px solid #c6f432;
   outline-offset: -1px;
   border-radius: 2px;
 }
@@ -112,7 +119,7 @@ button, a, input { transition: all 0.15s ease; }
   left: 120%;
   top: 50%;
   transform: translateY(-50%);
-  background: #313244;
+  background: #30322d;
   color: #cdd6f4;
   font-size: 11px;
   padding: 4px 8px;
@@ -121,5 +128,5 @@ button, a, input { transition: all 0.15s ease; }
   z-index: 50;
   pointer-events: none;
   animation: fadeIn 0.15s ease;
-  border: 1px solid #45475a;
+  border: 1px solid #494c42;
 }

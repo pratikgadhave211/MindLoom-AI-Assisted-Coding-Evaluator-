@@ -19,6 +19,10 @@ export function createWorkspaceApi(token, send = fetch) {
 
   return {
     challenges: () => request('/challenges'),
+    challenge: id => request(`/challenges/${encodeURIComponent(id)}`),
+    profile: () => request('/profile'),
+    profileSubmissions: (limit = 20, offset = 0) => request(`/profile/submissions?limit=${limit}&offset=${offset}`),
+    profileReport: id => request(`/profile/reports/${encodeURIComponent(id)}`),
     create: challengeId => request('/attempts', { method: 'POST', ...(challengeId ? { body: JSON.stringify({ challenge_id: challengeId }) } : {}) }),
     resume: attempt => request(`/attempts/${attempt}/resume`, { method: 'POST' }),
     question: attempt => request(`/attempts/${attempt}/question`),

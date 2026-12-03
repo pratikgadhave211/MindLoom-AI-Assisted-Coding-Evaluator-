@@ -18,7 +18,8 @@ export default function LandingPage() {
         <Wordmark />
         <nav aria-label="Main navigation">
           <a href="#ml-round">Inside a round</a>
-          <a className="ml-open" href="/app">Open workspace <ArrowUpRight size={15} /></a>
+          <a href="/profile">Profile</a>
+          <a className="ml-open" href="/problems">Explore challenges <ArrowUpRight size={15} /></a>
         </nav>
       </header>
 
@@ -31,7 +32,7 @@ export default function LandingPage() {
           <div className="ml-hero-copy">
             <h1 id="ml-title">How do you<br />code <em>with AI?</em></h1>
             <p>Work through a broken repository with an AI partner. When you submit, get feedback on your fix and the decisions behind it.</p>
-            <a className="ml-action" href="/app">Explore challenges <ArrowUpRight size={19} /></a>
+            <a className="ml-action" href="/problems">Explore challenges <ArrowUpRight size={19} /></a>
           </div>
         </section>
 
@@ -62,7 +63,7 @@ export default function LandingPage() {
           </div>
           <div className="ml-round-close">
             <p>The agent says it’s done.<br /><em>What would you check before you ship?</em></p>
-            <a href="/app">Explore challenges <ArrowRight size={18} /></a>
+            <a href="/problems">Explore challenges <ArrowRight size={18} /></a>
           </div>
         </section>
         <footer className="ml-footer">

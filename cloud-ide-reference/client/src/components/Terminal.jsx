@@ -13,7 +13,7 @@ export default function Terminal({ token, attempt, agentRunning, onStateChange }
   useEffect(() => {
     if (!enabled) return;
     let disposed = false;
-    const terminal = new XTerm({ cursorBlink: true, fontSize: 13, theme: { background: '#11111b' } });
+    const terminal = new XTerm({ cursorBlink: true, fontSize: 13, theme: { background: '#10110f', foreground: '#f1f1eb', cursor: '#c6f432' } });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(element.current);

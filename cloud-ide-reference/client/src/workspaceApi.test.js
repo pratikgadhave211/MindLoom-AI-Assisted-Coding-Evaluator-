@@ -14,6 +14,20 @@ test('loads the challenge list with authentication', async () => {
   assert.equal(request.options.headers.Authorization, undefined);
 });
 
+test('profile history and challenge details use the authenticated API routes', async () => {
+  const calls = [];
+  const api = createWorkspaceApi('', async (url) => {
+    calls.push(url);
+    return { ok: true, json: async () => ({}) };
+  });
+  await api.profile();
+  await api.profileReport('report-id');
+  await api.profileSubmissions(20, 40);
+  await api.challenge('challenge-id');
+  assert.deepEqual(calls, ['/agent-api/profile', '/agent-api/profile/reports/report-id',
+    '/agent-api/profile/submissions?limit=20&offset=40', '/agent-api/challenges/challenge-id']);
+});
+
 test('listing keeps file and folder names separate', () => {
   assert.deepEqual(parseListing('flaskr/\nREADME.md\n'), [
     { name: 'flaskr', directory: true }, { name: 'README.md', directory: false }

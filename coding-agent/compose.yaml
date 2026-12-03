@@ -1,4 +1,50 @@
 services:
+  gateway:
+    profiles: ["gateway"]
+    build:
+      context: ../infrastructure/gateway
+    restart: unless-stopped
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /etc/kong/kong.yml
+      KONG_PLUGINS: bundled,token-bucket,session-auth
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_ADMIN_LISTEN: "off"
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+    volumes:
+      - ../infrastructure/gateway/kong.yml:/etc/kong/kong.yml:ro
+    ports:
+      - "127.0.0.1:18000:8000"
+    depends_on:
+      rate-limit-redis:
+        condition: service_healthy
+
+  rate-limit-redis:
+    profiles: ["gateway"]
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    volumes:
+      - rate_limit_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:16379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
   postgres:
     image: postgres:17
     restart: unless-stopped
@@ -18,3 +64,4 @@ services:
 
 volumes:
   agent_checkpoints:
+  rate_limit_data:

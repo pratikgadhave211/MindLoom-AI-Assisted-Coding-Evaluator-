@@ -42,7 +42,7 @@ export default function EmailAuth({ onSignedIn }) {
     {mode === 'signup' && step === 'otp' && <input inputMode="numeric" pattern="[0-9]{6}" aria-label="Verification code" placeholder="6-digit code" value={otp} onChange={e => setOtp(e.target.value)} required className="w-full p-2 bg-ide-bg border border-ide-border rounded" />}
     {(mode === 'login' || step === 'password') && <input type="password" aria-label="Password" placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} required className="w-full p-2 bg-ide-bg border border-ide-border rounded" />}
     {mode === 'signup' && step === 'password' && <input type="password" aria-label="Confirm password" placeholder="Confirm password" value={confirm} onChange={e => setConfirm(e.target.value)} required className="w-full p-2 bg-ide-bg border border-ide-border rounded" />}
-    <button disabled={busy} className="px-4 py-2 bg-ide-accent text-white rounded disabled:opacity-50">{busy ? 'Please wait...' : mode === 'login' ? 'Log in' : step === 'email' ? 'Send code' : step === 'otp' ? 'Verify code' : 'Create account'}</button>
+    <button disabled={busy} className="px-4 py-2 bg-ide-accent text-ide-bg rounded disabled:opacity-50">{busy ? 'Please wait...' : mode === 'login' ? 'Log in' : step === 'email' ? 'Send code' : step === 'otp' ? 'Verify code' : 'Create account'}</button>
     <button type="button" onClick={switchMode} disabled={busy} className="ml-3 underline">{mode === 'login' ? 'Sign up' : 'Log in instead'}</button>
     {message && <p role="status" className="text-sm text-ide-textMuted">{message}</p>}
   </form>;

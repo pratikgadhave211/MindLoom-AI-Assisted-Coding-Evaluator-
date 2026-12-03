@@ -7,8 +7,71 @@ This version checks a prompt with Jev and lets an OpenRouter, Groq, or NVIDIA mo
 The PostgreSQL code lives in `src/coding_agent/database/`. Its `migrations/` folder
 contains versioned SQL; run `python -m coding_agent.database.migrate` from this
 directory to apply pending changes. Opening agent memory also applies pending
-migrations. Existing workspaces have no assigned user until authentication is
-implemented and ownership is explicitly migrated.
+migrations. Older workspaces remain unassigned until their ownership is
+explicitly migrated; new signed-in attempts record their owner.
+
+The frontend provides `/problems` for challenges and `/profile` for the signed-in
+user's progress, UTC submission activity and reports. A challenge is counted as
+solved when any completed submission passes. The "checks passed" percentage is
+the average for the latest evaluable submission of each attempted challenge;
+it is not a probability of success or an AI-process score. Missing results are
+excluded. Older unassigned attempts are not included.
+
+## Challenge cache
+
+`docker compose up -d redis` starts a local, disposable Redis cache on
+`127.0.0.1:16379`. FastAPI uses this address by default; set `REDIS_URL` in
+`.env` to use another Redis server. Install the project dependencies after an
+update so the `redis` Python package is available.
+
+Only the shared challenge catalog and public question details are cached.
+User progress, reports, workspace files and hidden challenge data are not
+stored in this cache. Authentication still happens before a cached response.
+Entries expire after 300–360 seconds; the random part spreads refreshes.
+Per-key locks limit duplicate refreshes, and the cache uses LRU when it is full.
+If Redis is unavailable, a limited number of requests can read the source
+directly; excess requests receive a temporary error.
+
+After changing challenge data directly, either wait for the cache TTL or
+remove the affected `mindloom:cache:v1:challenges` and
+`mindloom:cache:v1:challenge:<id>` keys. Future challenge-edit endpoints must
+invalidate these keys after saving. For an urgent deactivation, invalidate the
+cache immediately and verify the challenge is no longer served. This simple
+cache does not yet coordinate concurrent edits with cache refreshes.
+
+## Experimental local API gateway
+
+The `gateway` Compose profile adds Kong and a dedicated Redis for IP-based
+request rate limits. It is separate from the challenge cache. Start it from
+this directory with `docker compose --profile gateway up -d --build gateway`.
+Kong listens on `127.0.0.1:18000`; its Admin API is disabled. Keep FastAPI
+running on port 8000. Kong connects to `host.docker.internal:8000`, which must
+be reachable from the Docker container on your computer.
+
+Vite routes API requests through Kong by default. To debug FastAPI directly,
+set `$env:MINDLOOM_GATEWAY = '0'` in the terminal before starting Vite. Restart
+Vite after changing this setting. Configured limits are development starting values, not measured
+production settings. The gateway limits IP addresses, not authenticated users;
+with Vite in front, local requests may all appear to come from the same proxy.
+Kong checks protected requests by asking FastAPI to verify the existing session.
+FastAPI still checks authorization and workspace ownership. Login, signup,
+refresh, logout and the Google login endpoints remain reachable before sign-in.
+For WebSocket handshakes Kong checks the session through the existing refresh
+endpoint; FastAPI then checks session ownership as before. If the authentication
+service is unavailable, Kong returns 503. These checks add a backend request to
+each protected call and are not cached, so revocation takes effect immediately.
+
+The current setup is not production-ready: direct FastAPI access can bypass the
+gateway, proxy IP trust and HTTPS must be configured, and Redis persistence is
+not a guarantee against all loss of recent counters. LLM-token limits remain
+separate work.
+
+The default local Google OAuth callback goes directly to FastAPI on port 8000,
+so that callback currently bypasses Kong. To route it through Kong, first add
+`http://localhost:5174/agent-api/auth/google/callback` to the Google OAuth
+client's authorized redirect URIs, then set that exact URL as
+`GOOGLE_REDIRECT_URI` in `.env` and restart FastAPI. Keep the existing value
+until the new URI is registered in Google Cloud.
 
 ```text
 src/coding_agent/
@@ -19,8 +82,10 @@ src/coding_agent/
 ├── safety/           # PII detection, guardrails and secret handling
 ├── context/          # Experimental token budget, compaction and memory
 ├── evaluation/       # Predictometer, submission checks and reports
+├── profile.py        # User-scoped profile statistics and saved reports
 ├── _compat/          # Compatibility modules for earlier import paths
-├── api.py            # FastAPI endpoints
+├── api/              # FastAPI setup and routes grouped by feature
+├── auth/             # Login, signup, session and Google authentication
 ├── agent.py          # Runs an agent turn and streams events
 ├── attempts.py       # Attempt, chat, submission and workspace coordination
 ├── memory.py         # PostgreSQL checkpoint and chat-event storage
