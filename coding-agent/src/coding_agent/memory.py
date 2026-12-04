@@ -30,9 +30,9 @@ def get_workspace(memory, thread_id):
     return row["volume"] if row else None
 
 
-def save_workspace(memory, thread_id, volume, challenge_id='flaskr-post-authorization', user_id=None):
-    memory.conn.execute("INSERT INTO agent_workspaces (thread_id, volume, challenge_id, user_id) VALUES (%s, %s, %s, %s)",
-                        (thread_id, volume, challenge_id, user_id))
+def save_workspace(memory, thread_id, volume, challenge_id='flaskr-post-authorization', user_id=None, initial_snapshot=None, problem=None):
+    memory.conn.execute("INSERT INTO agent_workspaces (thread_id, volume, challenge_id, user_id, initial_snapshot, challenge_problem) VALUES (%s, %s, %s, %s, %s, %s)",
+                        (thread_id, volume, challenge_id, user_id, initial_snapshot, problem))
 
 
 def get_challenge(memory, thread_id):

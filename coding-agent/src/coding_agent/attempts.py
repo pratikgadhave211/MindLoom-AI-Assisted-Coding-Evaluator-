@@ -22,8 +22,16 @@ from .evaluation.direction import run_direction_check, run_latest_direction_chec
 from .evaluation.predictometer import combine_signals
 from .evaluation.predictometer_rules import evaluate_rules
 from .evaluation.submission_snapshot import create_snapshot, snapshot_name
-from .evaluation.submissions import evaluate_submission
 from .evaluation.submission_tests import cleanup_submission
+from .evaluation.evidence_state import capture_checkpoints, make_manifest
+from psycopg.types.json import Jsonb
+
+
+def challenge_problem(challenge_id):
+    if challenge_id == 'flaskr-secure-search':
+        question = Path(__file__).resolve().parents[2] / 'challenges/flaskr-secure-search/question.md'
+        return question.read_text(encoding='utf-8')
+    return load_challenge()['problem']
 
 
 class Turn:
@@ -109,13 +117,14 @@ class AttemptManager:
             memory_context = open_memory(config.checkpoint_database_url, attempt_id)
             memory = memory_context.__enter__()
             workspace = None
+            initial_snapshot = None
             try:
                 volume = get_workspace(memory, attempt_id) if resume else None
                 if resume and not volume:
                     raise KeyError(attempt_id)
                 if resume:
                     challenge_id = get_challenge(memory, attempt_id) or 'flaskr-post-authorization'
-                    interrupted = memory.conn.execute("SELECT id, status, snapshot FROM submissions WHERE attempt_id = %s AND status IN ('preparing', 'running', 'testing', 'reviewing')", (attempt_id,)).fetchall()
+                    interrupted = memory.conn.execute("SELECT id, status, snapshot FROM submissions WHERE attempt_id = %s AND queue_generation IS NULL AND status IN ('preparing', 'running', 'testing', 'reviewing')", (attempt_id,)).fetchall()
                     for row in interrupted:
                         cleanup_submission(row['id'])
                         if row['status'] == 'preparing' and row['snapshot'] == snapshot_name(row['id']):
@@ -125,17 +134,28 @@ class AttemptManager:
                 folder = 'flaskr-secure-search' if challenge_id == 'flaskr-secure-search' else 'broken-flaskr-blog'
                 template = Path(__file__).resolve().parents[3] / 'broken-repos' / folder
                 workspace = resume_workspace(volume) if resume else start_workspace(template)
+                problem = None
                 if not resume:
-                    save_workspace(memory, attempt_id, workspace.volume, challenge_id, user_id)
+                    # Snapshot before the user or agent can change the new workspace.
+                    initial_snapshot = create_snapshot(workspace, attempt_id)
+                    problem = challenge_problem(challenge_id)
+                    save_workspace(memory, attempt_id, workspace.volume, challenge_id, user_id, initial_snapshot, problem)
+                else:
+                    problem = memory.conn.execute('SELECT challenge_problem FROM agent_workspaces WHERE thread_id = %s', (attempt_id,)).fetchone()['challenge_problem']
                 chats_enabled = bool(memory.conn.execute('SELECT id FROM agent_chats WHERE id = %s',
                                                           (attempt_id,)).fetchone()) if resume else False
                 if resume:
                     memory.conn.execute("UPDATE agent_requests SET status = 'interrupted' WHERE attempt_id = %s AND status = 'running'", (attempt_id,))
-                    memory.conn.execute("UPDATE submissions SET status = 'interrupted' WHERE attempt_id = %s AND status IN ('preparing', 'running', 'testing', 'reviewing')", (attempt_id,))
+                    memory.conn.execute("UPDATE submissions SET status = 'interrupted' WHERE attempt_id = %s AND queue_generation IS NULL AND status IN ('preparing', 'running', 'testing', 'reviewing')", (attempt_id,))
                 self.attempts[attempt_id] = {"workspace": workspace, "memory": memory,
                     "memory_context": memory_context, "config": config, "busy": False, "turns": {},
-                    "chats_enabled": chats_enabled, "challenge_id": challenge_id}
+                    "chats_enabled": chats_enabled, "challenge_id": challenge_id, "problem": problem}
             except BaseException:
+                if initial_snapshot:
+                    try:
+                        docker('volume', 'rm', initial_snapshot)
+                    except Exception:
+                        pass
                 if workspace is not None:
                     stop_workspace(workspace)
                 memory_context.__exit__(None, None, None)
@@ -460,11 +480,10 @@ class AttemptManager:
             attempt = self.attempts[attempt_id]
             challenge_id = attempt.get('challenge_id', 'flaskr-post-authorization')
             if challenge_id == 'flaskr-secure-search':
-                question = Path(__file__).resolve().parents[2] / 'challenges/flaskr-secure-search/question.md'
                 return {'challenge_id': challenge_id, 'title': 'Secure, searchable blog posts',
-                        'question': question.read_text(encoding='utf-8')}
+                        'question': attempt.get('problem') or challenge_problem(challenge_id)}
             return {'challenge_id': challenge_id, 'title': 'Blog post authorization',
-                    'question': load_challenge()['problem']}
+                    'question': attempt.get('problem') or challenge_problem(challenge_id)}
 
     def submit(self, attempt_id, request_id):
         with self.lock:
@@ -478,6 +497,9 @@ class AttemptManager:
                 raise ValueError('Start the secure search challenge before submitting.')
             if attempt.get('busy') or attempt.get('terminal_open') or attempt.get('submission_running'):
                 raise ValueError('Wait for the agent, terminal and previous submission to finish.')
+            active = connection.execute("SELECT id FROM submissions WHERE attempt_id = %s AND status IN ('queued', 'retrying', 'testing', 'reviewing')", (attempt_id,)).fetchone()
+            if active:
+                raise ValueError('Wait for the previous submission to finish.')
             if not attempt['workspace'].active:
                 raise ValueError('The workspace is stopped.')
             submission_id = str(uuid4())
@@ -490,7 +512,19 @@ class AttemptManager:
                                               (attempt_id,)).fetchone()['revision']
                 chat_revision = connection.execute('''SELECT COALESCE(MAX(e.id), 0) AS revision FROM agent_chat_events e
                     JOIN agent_chats c ON c.id = e.chat_id WHERE c.attempt_id = %s''', (attempt_id,)).fetchone()['revision']
-                connection.execute("UPDATE submissions SET status = 'running' WHERE id = %s", (submission_id,))
+                chats = connection.execute('SELECT id FROM agent_chats WHERE attempt_id = %s ORDER BY id', (attempt_id,)).fetchall()
+                chat_ids = [row['id'] for row in chats] or [attempt_id]
+                checkpoints = capture_checkpoints(attempt['memory'], chat_ids)
+                workspace_row = connection.execute('SELECT initial_snapshot, challenge_problem FROM agent_workspaces WHERE thread_id = %s', (attempt_id,)).fetchone()
+                initial_snapshot = workspace_row['initial_snapshot'] if workspace_row else None
+                problem = workspace_row['challenge_problem'] if workspace_row else None
+                manifest = make_manifest(attempt_id, attempt['challenge_id'], snapshot, revision, chat_revision, checkpoints, initial_snapshot, problem)
+                with connection.transaction():
+                    connection.execute("""UPDATE submissions SET status = 'queued', queue_generation = 0,
+                        queued_at = now(), evidence_revision = %s, chat_revision = %s, evidence_incomplete = %s,
+                        evidence_manifest = %s WHERE id = %s""", (revision, chat_revision,
+                        bool(attempt.get('evidence_incomplete')), Jsonb(manifest), submission_id))
+                    connection.execute('INSERT INTO evaluation_outbox (submission_id, generation, priority) VALUES (%s, 0, 0)', (submission_id,))
             except Exception:
                 try:
                     docker('volume', 'rm', snapshot)
@@ -498,23 +532,7 @@ class AttemptManager:
                     pass
                 connection.execute("UPDATE submissions SET status = 'failed' WHERE id = %s", (submission_id,))
                 raise
-            attempt['submission_running'] = True
-
-            def worker():
-                try:
-                    evaluate_submission(attempt['config'], attempt_id, submission_id, snapshot, revision, chat_revision,
-                                        bool(attempt.get('evidence_incomplete')))
-                finally:
-                    with self.lock:
-                        if self.attempts.get(attempt_id) is attempt:
-                            attempt['submission_running'] = False
-            try:
-                threading.Thread(target=worker, daemon=True).start()
-            except RuntimeError:
-                attempt['submission_running'] = False
-                connection.execute("UPDATE submissions SET status = 'failed' WHERE id = %s", (submission_id,))
-                raise
-            return {'submission_id': submission_id, 'status': 'running'}
+            return {'submission_id': submission_id, 'status': 'queued'}
 
     def submission(self, attempt_id, submission_id):
         with self.lock:

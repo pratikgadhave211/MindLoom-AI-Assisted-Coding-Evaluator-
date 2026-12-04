@@ -28,6 +28,7 @@ def test_turns_keep_same_workspace_and_reject_overlap(monkeypatch):
     monkeypatch.setattr(attempts, "load_config", lambda: SimpleNamespace(checkpoint_database_url="db"))
     monkeypatch.setattr(attempts, "open_memory", memory)
     monkeypatch.setattr(attempts, "start_workspace", lambda template: SimpleNamespace(volume="volume", active=True))
+    monkeypatch.setattr(attempts, "create_snapshot", lambda workspace, attempt_id: "initial-snapshot")
     monkeypatch.setattr(attempts, "save_workspace", lambda *args: None)
     monkeypatch.setattr(attempts, "stop_workspace", lambda workspace: None)
     monkeypatch.setattr(attempts, "run_turn", run)

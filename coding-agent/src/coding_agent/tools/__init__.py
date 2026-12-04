@@ -67,10 +67,14 @@ def validate_tool_call(call, available_tools=None):
     args = call.get("args")
     if name not in tools or not isinstance(args, dict) or not call.get("id"):
         raise ValueError("The model returned an unknown or invalid tool request.")
-    schema = tools[name].get_input_schema().model_json_schema()
-    fields = schema.get("properties", {})
-    if set(args) != set(fields) or any(not isinstance(value, str) for value in args.values()):
+    schema = tools[name].get_input_schema()
+    fields = schema.model_json_schema().get("properties", {})
+    if not set(args) <= set(fields):
         raise ValueError(f"The model returned invalid inputs for {name}.")
+    try:
+        schema.model_validate(args, strict=True)
+    except ValueError as error:
+        raise ValueError(f"The model returned invalid inputs for {name}.") from error
     return {"id": call["id"], "name": name, "args": args, "status": "not executed"}
 
 

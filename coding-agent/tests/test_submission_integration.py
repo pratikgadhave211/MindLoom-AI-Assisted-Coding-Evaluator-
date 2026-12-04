@@ -20,15 +20,15 @@ def test_submission_uses_new_challenge_and_returns_saved_report(monkeypatch, tmp
     from coding_agent.memory import open_memory
 
     seen = []
-    actual_judge = submissions.configured_judge
-    def judge(config, problem, rubric, events):
-        seen.append((problem, rubric, events))
+    actual_judge = submissions.configured_council
+    def judge(config, problem, rubric, submission_id, correctness):
+        seen.append((problem, rubric, submission_id))
         if os.environ.get('AGENT_LIVE_JUDGE_TEST') == '1' and not fixed:
-            return actual_judge(config, problem, rubric, events)
+            return actual_judge(config, problem, rubric, submission_id, correctness)
         return {'status': 'ready', 'summary': {'observations': [
             {'area': 'verification', 'finding': 'Behavior checks ran.', 'evidence_ids': ['correctness']}],
             'unresolved': [], 'evidence_gaps': []}, 'usage': {'total': None}}
-    monkeypatch.setattr(submissions, 'configured_judge', judge)
+    monkeypatch.setattr(submissions, 'configured_council', judge)
     def run_turn(prompt, workspace, memory, chat_id, config, publish):
         publish({'type': 'tool_started', 'name': 'read_file', 'path': 'flaskr/blog.py', 'call_id': 'read'})
         publish({'type': 'tool_finished', 'name': 'read_file', 'path': 'flaskr/blog.py', 'call_id': 'read',
@@ -204,7 +204,7 @@ def test_submission_without_user_prompts_does_not_invent_process_feedback(monkey
     from coding_agent.container_workspace import docker
     from coding_agent.memory import open_memory
 
-    monkeypatch.setattr(submissions, 'configured_judge', lambda *args: pytest.fail('No prompt was recorded'))
+    monkeypatch.setattr(submissions, 'configured_council', lambda *args: pytest.fail('No prompt was recorded'))
     manager = AttemptManager()
     attempt_id = manager.create('flaskr-secure-search')
     volume = manager.attempts[attempt_id]['workspace'].volume

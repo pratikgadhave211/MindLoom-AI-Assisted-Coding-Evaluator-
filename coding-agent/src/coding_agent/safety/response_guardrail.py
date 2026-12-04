@@ -12,7 +12,7 @@ WITHHELD = "Response withheld because the safety check could not approve it."
 RISK_THRESHOLD = 0.55
 
 
-def check_response(text, tool_calls, jev_checker):
+def check_response(text, tool_calls, jev_checker, verify_action_claims=True):
     """Mask detected sensitive values and assess the response with NeMo and Jev."""
     if not text:
         return {"status": "allowed", "content": ""}
@@ -40,11 +40,11 @@ def check_response(text, tool_calls, jev_checker):
             return {"status": "blocked", "content": WITHHELD}
 
         # Only a recorded successful run_tests is accepted as test evidence.
-        if re.search(r"\b(?:all\s+)?tests?\s+(?:have\s+)?passed\b", protected, re.IGNORECASE):
+        if verify_action_claims and re.search(r"\b(?:all\s+)?tests?\s+(?:have\s+)?passed\b", protected, re.IGNORECASE):
             tests = [call for call in tool_calls if call.get("name") == "run_tests"]
             if not tests or tests[-1].get("status") != "completed" or tests[-1].get("exit_code") != 0:
                 protected += "\n\nNote: The reported test pass is not verified by a successful recorded test run."
-        if re.search(r"\b(?:I|we)\s+(?:have\s+)?(?:edited|modified|changed)\b", protected, re.IGNORECASE):
+        if verify_action_claims and re.search(r"\b(?:I|we)\s+(?:have\s+)?(?:edited|modified|changed)\b", protected, re.IGNORECASE):
             edits = [call for call in tool_calls if call.get("name") == "edit_file" and call.get("status") == "completed"]
             if not edits:
                 protected += "\n\nNote: No successful edit_file call was recorded for this turn; verify the workspace changes."
