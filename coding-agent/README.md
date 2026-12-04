@@ -321,3 +321,14 @@ The context layer is off by default. When enabled, it checks the model request b
 LangMem selects useful information from the protected summary. The summary and selected details use the current chat's namespace in LangGraph's PostgreSQL vector store. The local `sentence-transformers/all-MiniLM-L6-v2` model generates embeddings. If storage is unavailable or exceeds the configured 70% pool or 10% memory budget, the agent warns and continues with the summary; the original history remains available in the checkpoint. Memory extraction will be retried on a later turn when compaction is needed again. There is no separate durable indexing queue.
 
 To use the feature, the configured PostgreSQL server must have the pgvector extension available, and the optional `memory` dependencies and local embedding model must be installed. The current Compose image is still `postgres:17`; it has not been migrated to a pgvector image. Example settings are in `.env.context.example`. Set the model window, output reserve and safety margin for your actual endpoint; token counts are estimates and the 10% storage budget is not a hard filesystem quota. The existing API uses a shared token and does not provide user-level authorization.
+# Evaluation queue (local development)
+
+Start RabbitMQ with `docker compose --profile queue up -d rabbitmq`, install the
+project dependencies, and apply migrations with `python -m coding_agent.database.migrate`.
+Run `python -m coding_agent.queue.dispatcher` and `python -m coding_agent.queue.worker`
+in separate terminals alongside the API. Both use the coding-agent `.env` file.
+The worker needs access to the same Docker host and workspace volumes as the API.
+The default RabbitMQ credentials are for local development only; set `RABBITMQ_USER`,
+`RABBITMQ_PASSWORD`, and `RABBITMQ_URL` to matching values for other environments.
+New jobs have normal priority, retries have high priority, and normal jobs waiting
+five minutes are promoted. The user-facing submission status remains in PostgreSQL.

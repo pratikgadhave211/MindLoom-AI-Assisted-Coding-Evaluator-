@@ -33,3 +33,4 @@ def analyze_prompt(text):
     results = load_analyzer().analyze(text=text, language="en", score_threshold=0.5)
     return [{"start": result.start, "end": result.end, "label": result.entity_type}
             for result in results]
+  

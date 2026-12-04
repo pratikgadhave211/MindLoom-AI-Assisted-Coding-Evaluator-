@@ -12,7 +12,8 @@ def call_signature(call):
 
 def record_failure(previous, call, result):
     """Count repeated errors and identical read-only results, not repeated edits."""
-    read_only = call.get("name") in ("read_file", "list_files", "search_files")
+    read_only = call.get("name") in ("read_file", "list_files", "search_files", "get_overview",
+                                     "get_turn", "get_event_context", "compare_file", "get_test_results")
     if result.get("status") != "error" and not (read_only and result.get("status") == "completed"):
         return {}
     data = json.dumps([call.get("name"), call.get("args"), result.get("status"), result.get("result")], sort_keys=True, default=str)
