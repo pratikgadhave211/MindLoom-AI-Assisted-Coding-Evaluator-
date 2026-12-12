@@ -21,10 +21,10 @@ def test_submission_uses_new_challenge_and_returns_saved_report(monkeypatch, tmp
 
     seen = []
     actual_judge = submissions.configured_council
-    def judge(config, problem, rubric, submission_id, correctness):
+    def judge(config, problem, rubric, submission_id, correctness, events, incomplete):
         seen.append((problem, rubric, submission_id))
         if os.environ.get('AGENT_LIVE_JUDGE_TEST') == '1' and not fixed:
-            return actual_judge(config, problem, rubric, submission_id, correctness)
+            return actual_judge(config, problem, rubric, submission_id, correctness, events, incomplete)
         return {'status': 'ready', 'summary': {'observations': [
             {'area': 'verification', 'finding': 'Behavior checks ran.', 'evidence_ids': ['correctness']}],
             'unresolved': [], 'evidence_gaps': []}, 'usage': {'total': None}}
@@ -49,7 +49,7 @@ def test_submission_uses_new_challenge_and_returns_saved_report(monkeypatch, tmp
         reference = tmp_path / 'reference'
         shutil.copytree(root / 'broken-repos/flaskr-secure-search', reference,
                         ignore=shutil.ignore_patterns('__pycache__', '.pytest_cache', 'instance', '*.pyc'))
-        subprocess.run(['git', 'apply', str(root / 'coding-agent/challenges/flaskr-secure-search/reference.patch')],
+        subprocess.run(['git', 'apply', str(root / 'coding-agent/challenges/flaskr-secure-search/reference/reference.patch')],
                        cwd=reference, check=True, capture_output=True)
         def apply_reference():
             for path in ('flaskr/blog.py', 'flaskr/templates/blog/index.html'):

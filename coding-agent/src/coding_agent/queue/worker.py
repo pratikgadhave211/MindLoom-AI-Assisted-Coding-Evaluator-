@@ -53,6 +53,9 @@ def process(config, message):
 
 
 def main():
+    # Show council stage logs without enabling verbose third-party INFO logs.
+    logging.basicConfig(level=logging.WARNING, format='%(levelname)s %(name)s %(message)s')
+    logging.getLogger('coding_agent.evaluation.council').setLevel(logging.INFO)
     config = load_config()
     while True:
         try:

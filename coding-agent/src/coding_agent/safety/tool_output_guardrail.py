@@ -4,7 +4,7 @@ from pathlib import Path
 
 from nemoguardrails import LLMRails, RailsConfig
 
-from .privacy import RESERVED, protect_prompt
+from .privacy import RESERVED, protect_prompt, redact_secrets
 
 MAX_OUTPUT = 12000
 # Provisional threshold: calibrate against a labeled tool-output dataset.
@@ -12,7 +12,7 @@ RISK_THRESHOLD = 0.55
 WITHHELD = "Tool result withheld: the output safety check could not approve it."
 
 
-def check_tool_output(name, output, jev_checker):
+def check_tool_output(name, output, jev_checker, scan_pii=True):
     """Mask, limit, and assess a result; never return unchecked raw content."""
     if jev_checker is None or not isinstance(output, str):
         return {"status": "unavailable", "content": WITHHELD}
@@ -21,7 +21,7 @@ def check_tool_output(name, output, jev_checker):
         if len(output) > MAX_OUTPUT:
             output = output[:MAX_OUTPUT // 2] + "\n[Tool output truncated]\n" + output[-MAX_OUTPUT // 2:]
         output = RESERVED.sub("[REDACTED]", output)
-        protected, _ = protect_prompt(output)
+        protected = protect_prompt(output)[0] if scan_pii else redact_secrets(output)
         config = RailsConfig.from_path(str(Path(__file__).resolve().parents[3] / "guardrails"))
         config.rails.input.flows = [config.custom_data["tool_output_flow"]]
         rails = LLMRails(config)

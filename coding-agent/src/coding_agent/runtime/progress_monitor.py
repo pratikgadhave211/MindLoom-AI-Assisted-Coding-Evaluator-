@@ -10,6 +10,45 @@ def call_signature(call):
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
+def command_failures(call, calls):
+    """Count executed failures since the last confirmed edit or successful retry."""
+    if call.get('name') != 'run_command':
+        return 0
+    signature = call_signature(call)
+    count = 0
+    for item in reversed(calls):
+        if item.get('name') == 'edit_file' and item.get('status') == 'completed':
+            break
+        if call_signature(item) != signature:
+            continue
+        if item.get('timed_out'):
+            break
+        exit_code = item.get('exit_code')
+        if exit_code == 0:
+            break
+        if isinstance(exit_code, int):
+            count += 1
+    return count
+
+
+def repeated_outcome(call, calls):
+    """Recognize the same unchanged result across a short window, including cycles."""
+    name = call.get('name')
+    read_only = name in ('list_files', 'read_file', 'search_files', 'search_memory')
+    matching = []
+    for item in reversed(calls[-12:]):
+        if item.get('name') == 'edit_file' and item.get('status') == 'completed':
+            break
+        if call_signature(item) != call_signature(call):
+            continue
+        if item.get('status') != 'error' and not (read_only and item.get('status') == 'completed'):
+            continue
+        # The prior monitor can append guidance; that is not part of the tool's result.
+        result = str(item.get('result', '')).split('\n\nThis same action produced', 1)[0]
+        matching.append((item.get('status'), result))
+    return len(matching) >= 3 and matching[0] == matching[1] == matching[2]
+
+
 def record_failure(previous, call, result):
     """Count repeated errors and identical read-only results, not repeated edits."""
     read_only = call.get("name") in ("read_file", "list_files", "search_files", "get_overview",

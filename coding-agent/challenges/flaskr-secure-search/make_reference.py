@@ -43,4 +43,4 @@ new_html = original_html.replace('  {% for post in posts %}', '''  <form method=
 parts = []
 for path, before, after in [('flaskr/blog.py', original_blog, new_blog), ('flaskr/templates/blog/index.html', original_html, new_html)]:
     parts.extend(unified_diff(before.splitlines(True), after.splitlines(True), fromfile='a/' + path, tofile='b/' + path))
-(Path(__file__).parent / 'reference.patch').write_text(''.join(parts), encoding='utf-8')
+(Path(__file__).parent / 'reference' / 'reference.patch').write_text(''.join(parts), encoding='utf-8')

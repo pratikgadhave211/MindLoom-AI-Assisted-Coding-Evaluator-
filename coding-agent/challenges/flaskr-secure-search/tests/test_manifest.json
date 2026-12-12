@@ -1,0 +1,13 @@
+{
+  "Other users cannot update or delete a post": {"priority": "critical", "expected": "A different logged-in user receives HTTP 403 for update and delete."},
+  "Authors can update their own posts": {"priority": "high", "expected": "An author can update their own post."},
+  "Authors can delete their own posts": {"priority": "high", "expected": "An author can delete their own post."},
+  "Logged-out users cannot manage posts": {"priority": "critical", "expected": "Logged-out users are redirected to login."},
+  "Search and pagination return matching posts": {"priority": "high", "expected": "Search results are paginated with five posts per page."},
+  "Results use stable newest-first ordering": {"priority": "high", "expected": "Results are newest first, with descending post ID for ties."},
+  "Navigation preserves the search query": {"priority": "medium", "expected": "Pagination links preserve the search query."},
+  "Search includes bodies and treats special characters literally": {"priority": "high", "expected": "Search includes bodies and treats quotes, percent and underscore as literal text."},
+  "Search matches Unicode case-insensitively": {"priority": "high", "expected": "Search matches Unicode text regardless of case."},
+  "Invalid and out-of-range pages return 404": {"priority": "high", "expected": "Invalid or out-of-range pages return HTTP 404."},
+  "Empty search results are a valid first page": {"priority": "high", "expected": "An empty first page returns HTTP 200; later out-of-range pages return 404."}
+}

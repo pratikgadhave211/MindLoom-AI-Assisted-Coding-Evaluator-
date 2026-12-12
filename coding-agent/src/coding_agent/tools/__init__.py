@@ -68,7 +68,11 @@ def validate_tool_call(call, available_tools=None):
     if name not in tools or not isinstance(args, dict) or not call.get("id"):
         raise ValueError("The model returned an unknown or invalid tool request.")
     schema = tools[name].get_input_schema()
-    fields = schema.model_json_schema().get("properties", {})
+    schema_info = schema.model_json_schema()
+    fields = schema_info.get("properties", {})
+    missing = set(schema_info.get("required", [])) - set(args)
+    if missing:
+        raise ValueError(f"Missing required arguments for {name}: {', '.join(sorted(missing))}.")
     if not set(args) <= set(fields):
         raise ValueError(f"The model returned invalid inputs for {name}.")
     try:

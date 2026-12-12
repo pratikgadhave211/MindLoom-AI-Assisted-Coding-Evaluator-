@@ -15,6 +15,7 @@ from .safety.response_guardrail import check_response
 from .runtime.model import make_model, model_error
 from .runtime.sanity import check_prompt
 from .safety.privacy import protect_prompt
+from .safety.pii_analyzer import analyze_user_prompt
 from .tools import TOOLS, search_memory
 from .container_workspace import start_workspace, stop_workspace, resume_workspace
 from .memory import open_memory, get_workspace, save_workspace, ensure_original_chat
@@ -34,7 +35,7 @@ def main(argv=None):
     # Read one prompt and display the model's answer or tool requests.
     try:
         prompt = check_prompt(input("Your prompt: "))
-        prompt, masked_count = protect_prompt(prompt)
+        prompt, masked_count = protect_prompt(prompt, detector=analyze_user_prompt)
         if masked_count:
             print("Sensitive information was replaced before sending to the agent.")
         config = load_config()
@@ -76,9 +77,9 @@ def main(argv=None):
                 response_safety = (lambda text: check_response_safety(text, config.jev_api_key)) if config.jev_api_key else None
                 graph = build_graph(model, workspace=workspace, checkpointer=memory,
                                     input_checker=lambda text: check_input(text, safety),
-                                    tool_checker=lambda call, prompt: check_tool_risk(call, prompt, tool_safety),
-                                    output_checker=lambda name, text: check_tool_output(name, text, output_safety),
-                                    response_checker=lambda text, calls: check_response(text, calls, response_safety),
+                                    tool_checker=lambda call, prompt: check_tool_risk(call, prompt, tool_safety, scan_pii=False),
+                                    output_checker=lambda name, text: check_tool_output(name, text, output_safety, scan_pii=False),
+                                    response_checker=lambda text, calls: check_response(text, calls, response_safety, scan_pii=False),
                                     memory_search=memory_search, prepare_model_context=prepare_model_context)
                 graph_config = {"configurable": {"thread_id": thread_id}}
                 prepare_checkpoint(graph, graph_config, workspace)

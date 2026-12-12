@@ -7,9 +7,23 @@ from uuid import UUID, uuid4
 from ..container_workspace import IMAGE, docker
 
 
+COMPARE_PROGRAM = '''
+def compare_files(original, current):
+    result = []
+    for name in sorted(set(original) | set(current)):
+        before, after = original.get(name, ''), current.get(name, '')
+        if before == after:
+            continue
+        lines = list(difflib.unified_diff(before.splitlines(True), after.splitlines(True), fromfile='a/' + name, tofile='b/' + name))
+        result.append({'path': name, 'added': sum(1 for line in lines[2:] if line.startswith('+')),
+                       'removed': sum(1 for line in lines[2:] if line.startswith('-')), 'diff': ''.join(lines)})
+    return result
+'''
+
 DIFF_PROGRAM = '''
 import difflib, json, os
 from pathlib import Path
+''' + COMPARE_PROGRAM + '''
 original = json.load(__import__('sys').stdin)
 root = Path('/snapshot')
 current = {}
@@ -20,7 +34,7 @@ for folder, directories, files in os.walk(root, followlinks=False):
     for name in files:
         path = Path(folder) / name
         relative = path.relative_to(root).as_posix()
-        if name == '.env' or name.startswith('.env.') or path.is_symlink():
+        if name.lower() == '.env' or name.lower().startswith('.env.') or name.lower().endswith(('.pem', '.key', '.p12', '.pfx')) or path.is_symlink():
             incomplete = True
             unknown.add(relative)
             continue
@@ -33,20 +47,25 @@ for folder, directories, files in os.walk(root, followlinks=False):
         except (OSError, UnicodeError):
             incomplete = True
             unknown.add(relative)
-changes = []
-files = []
-for name in sorted(set(original) | set(current)):
-    if name in unknown:
-        continue
-    before, after = original.get(name, ''), current.get(name, '')
-    if before != after:
-        files.append(name)
-        changes.extend(difflib.unified_diff(before.splitlines(True), after.splitlines(True), fromfile='a/' + name, tofile='b/' + name))
-diff = ''.join(changes)
+changes = compare_files({k: v for k, v in original.items() if k not in unknown}, current)
+files = [item['path'] for item in changes]
+diff = ''.join(item['diff'] for item in changes)
 if len(diff.encode('utf-8')) > 200000:
     diff = diff.encode('utf-8')[:200000].decode('utf-8', errors='ignore')
     incomplete = True
-print(json.dumps({'files': files[:500], 'diff': diff, 'incomplete': incomplete or len(files) > 500}))
+context_files = []
+for name in files[:4]:
+    before = original.get(name)
+    after = current.get(name)
+    context_files.append({'path': name, 'initial': before[:3000] if before is not None else None,
+                          'submitted': after[:3000] if after is not None else None,
+                          'truncated': len(before or '') > 3000 or len(after or '') > 3000})
+directory = sorted(current)
+context = {'files': context_files, 'directory': directory[:100],
+           'truncated': len(files) > 4 or len(directory) > 100 or any(item['truncated'] for item in context_files),
+           'authorship': 'unknown'}
+print(json.dumps({'files': files[:500], 'diff': diff, 'context': context,
+                  'incomplete': incomplete or len(files) > 500}))
 '''
 
 
@@ -60,7 +79,8 @@ def collect_changes(snapshot, template, submission_id=None):
     for path in template.rglob('*'):
         if not path.is_file() or path.is_symlink() or any(part in skip for part in path.relative_to(template).parts):
             continue
-        if path.name == '.env' or path.name.startswith('.env.') or path.stat().st_size > 256 * 1024:
+        if (path.name.lower() == '.env' or path.name.lower().startswith('.env.') or
+                path.name.lower().endswith(('.pem', '.key', '.p12', '.pfx')) or path.stat().st_size > 256 * 1024):
             continue
         try:
             original[path.relative_to(template).as_posix()] = path.read_text(encoding='utf-8')
@@ -87,14 +107,34 @@ def collect_changes(snapshot, template, submission_id=None):
 
 def make_timeline(rows):
     """Prepare recorded chat events with stable evidence IDs."""
-    allowed = {'prompt', 'progress_update', 'answer', 'tool_started', 'tool_finished', 'error', 'turn_finished'}
+    allowed = {'prompt', 'progress_update', 'answer', 'tool_started', 'tool_finished', 'approval_required', 'approval_resolved', 'turn_finished'}
     timeline = []
     for row in rows:
         event = row['event']
         if event.get('type') in allowed:
-            details = {key: event[key] for key in ('type', 'message', 'name', 'status', 'path', 'result', 'result_truncated') if key in event}
-            timeline.append({'id': f"chat:{row['id']}", 'text': json.dumps(details, ensure_ascii=False)})
+            details = {key: event[key] for key in ('type', 'message', 'name', 'status', 'path', 'call_id', 'args', 'approved', 'reason') if key in event}
+            if event.get('type') == 'tool_finished' and event.get('name') in ('edit_file', 'run_command', 'run_tests'):
+                for key in ('result', 'result_truncated'):
+                    if key in event:
+                        details[key] = event[key]
+            item = {'id': f"chat:{row['id']}", 'text': json.dumps(details, ensure_ascii=False)}
+            if row.get('chat_id') and row.get('turn_id'):
+                item['turn_id'] = str(row['chat_id']) + ':' + str(row['turn_id'])
+            timeline.append(item)
     return timeline
+
+
+def make_turn_statistics(rows):
+    """Group recorded activity by chat turn without guessing missing usage."""
+    turns = {}
+    for row in rows:
+        event = row['event']
+        if event.get('chat_id') and event.get('turn_id'):
+            key = str(event['chat_id']) + ':' + str(event['turn_id'])
+            turns.setdefault(key, []).append(event)
+    return [{'id': 'statistics:' + key, 'turn_id': key,
+             'text': json.dumps(summarize_activity(events), ensure_ascii=False)}
+            for key, events in turns.items()]
 
 
 def make_activity_evidence(rows):

@@ -5,9 +5,11 @@ import mobileHero from './assets/mindloom-portrait.webp';
 import Sidebar from './components/Sidebar';
 import EditorTabs from './components/EditorTabs';
 import './landing.css';
+import '@fontsource/caveat/700.css';
+import Brand from './components/Brand';
 
 function Wordmark() {
-  return <a className="ml-wordmark" href="/" aria-label="MindLoom home"><span className="ml-weave" aria-hidden="true" />MindLoom</a>;
+  return <a className="ml-wordmark" href="/" aria-label="MindLoom home"><Brand /></a>;
 }
 
 export default function LandingPage() {
@@ -16,11 +18,6 @@ export default function LandingPage() {
       <a className="ml-skip" href="#ml-main">Skip to content</a>
       <header className="ml-header">
         <Wordmark />
-        <nav aria-label="Main navigation">
-          <a href="#ml-round">Inside a round</a>
-          <a href="/profile">Profile</a>
-          <a className="ml-open" href="/problems">Explore challenges <ArrowUpRight size={15} /></a>
-        </nav>
       </header>
 
       <main id="ml-main" tabIndex={-1}>
@@ -29,10 +26,12 @@ export default function LandingPage() {
             <source media="(max-width: 680px)" srcSet={mobileHero} />
             <img src={desktopHero} alt="A developer studying a monitor lit by a brain woven from silver and lime threads." fetchPriority="high" />
           </picture>
+          <div className="ml-hero-signature" aria-hidden="true"><span>Mi</span><span className="ml-signature-accent">N</span><span>dLoom</span><i /></div>
           <div className="ml-hero-copy">
+            <span className="ml-hero-label"><span aria-hidden="true" /> PRACTICE FOR THE AI ERA</span>
             <h1 id="ml-title">How do you<br />code <em>with AI?</em></h1>
             <p>Work through a broken repository with an AI partner. When you submit, get feedback on your fix and the decisions behind it.</p>
-            <a className="ml-action" href="/problems">Explore challenges <ArrowUpRight size={19} /></a>
+            <a className="ml-action" href="/problems"><span>Explore challenges</span><span className="ml-action-icon"><ArrowUpRight size={18} /></span></a>
           </div>
         </section>
 

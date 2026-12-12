@@ -39,11 +39,16 @@ test('progress and tool events stay in order and do not duplicate on replay', ()
   ];
   for (const event of events) items = appendTimelineEvent(items, 'turn', event);
   items = appendTimelineEvent(items, 'turn', events[0]);
-  assert.deepEqual(items.map(item => item.content), ['Find it', 'Checking the file.', 'read_file started', 'read_file: completed']);
+  assert.deepEqual(items.map(item => item.content), ['Find it', 'Checking the file.', 'read_file requested', 'read_file: completed']);
   assert.equal(items[1].event_key, 'turn:2');
 });
 
 test('replayed events are deduplicated against restored history', () => {
   const history = [{ role: 'progress', content: 'Checking.', event_key: 'turn:5' }];
   assert.deepEqual(appendTimelineEvent(history, 'turn', { id: 5, type: 'progress_update', message: 'Checking.' }), history);
+});
+
+test('usage updates do not appear as agent commentary', () => {
+  const history = [{ role: 'user', content: 'Fix it' }];
+  assert.deepEqual(appendTimelineEvent(history, 'turn', { id: 3, type: 'usage_update', model_calls: 5 }), history);
 });

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import Sidebar from './components/Sidebar';
 import CodeEditor from './components/CodeEditor';
 import EditorTabs from './components/EditorTabs';
@@ -9,6 +10,7 @@ import { createWorkspaceApi, listWorkspace } from './workspaceApi';
 import { sessionFetch } from './sessionFetch';
 import EmailAuth from './components/EmailAuth';
 import Loading from './components/Loading';
+import Brand from './components/Brand';
 import './product.css';
 
 export default function WorkspaceApp() {
@@ -304,7 +306,7 @@ export default function WorkspaceApp() {
 
   if (!attempt) return (
     <main className="auth-shell">
-      <aside className="auth-visual"><a href="/" className="auth-logo"><span className="product-mark" />MindLoom<span>.</span></a><div className="auth-visual-copy"><p>YOUR NEXT ROUND STARTS HERE</p><h1>Think clearly.<br /><em>Build together.</em></h1><span>Real repositories. Your decisions. A little help from AI.</span></div><small>THE PRACTICE ROOM / MINDLOOM</small></aside>
+      <aside className="auth-visual"><a href="/" className="auth-logo"><Brand /></a><div className="auth-visual-copy"><p>YOUR NEXT ROUND STARTS HERE</p><h1>Think clearly.<br /><em>Build together.</em></h1><span>Real repositories. Your decisions. A little help from AI.</span></div><small>THE PRACTICE ROOM / MINDLOOM</small></aside>
       <div className="auth-content"><a className="auth-back" href="/">← Back to MindLoom</a><section className="auth-card">
         <p className="auth-eyebrow">MINDLOOM / YOUR SPACE</p>
         <h1>Ready to get <em>building?</em></h1>
@@ -319,7 +321,7 @@ export default function WorkspaceApp() {
   return (
     <main className="h-screen flex flex-col bg-ide-bg text-ide-text">
       <header className="h-12 px-4 flex items-center justify-between gap-5 overflow-x-auto bg-ide-sidebar border-b border-ide-border">
-        <span className="font-semibold whitespace-nowrap">MindLoom <span className="text-ide-accent">/</span> Challenge workspace</span>
+        <span className="workspace-brand"><Brand /><span className="workspace-brand-label">Challenge workspace</span></span>
         <div className="flex gap-3 shrink-0">
           <button onClick={() => window.location.assign('/profile')} disabled={busy || agentRunning || terminalOpen || modified.size > 0} className="px-3 py-1 rounded border border-ide-border disabled:opacity-50">Profile</button>
           <button onClick={() => window.location.assign('/problems')} disabled={busy || agentRunning || terminalOpen || modified.size > 0} className="px-3 py-1 rounded border border-ide-border disabled:opacity-50">Challenges</button>
@@ -336,7 +338,9 @@ export default function WorkspaceApp() {
         <aside className="w-64 shrink-0 border-r border-ide-border overflow-auto">
           <Sidebar files={files} activeFile={activeFile} onFileSelect={openFile} section="files" readOnly />
         </aside>
-        <section className="flex flex-col flex-1 min-w-[320px]">
+        <PanelGroup direction="horizontal" className="min-w-[600px]">
+        <Panel defaultSize={72} minSize={35}>
+        <section className="flex flex-col h-full min-w-0">
           <EditorTabs openFiles={openFiles} activeFile={activeFile} onTabSelect={setActiveFile} onTabClose={closeFile} modifiedFiles={modified} />
           <div className="flex-1 min-h-0 flex flex-col">
             {activeFile ? <CodeEditor file={activeFile} content={files[activeFile] ?? ''}
@@ -345,7 +349,12 @@ export default function WorkspaceApp() {
           </div>
           <Terminal token={token.trim()} attempt={attempt} agentRunning={agentRunning} onStateChange={setTerminalOpen} />
         </section>
+        </Panel>
+        <PanelResizeHandle className="agent-resize-handle" aria-label="Resize agent panel" />
+        <Panel defaultSize={28} minSize={20} maxSize={65}>
         <AIPanel key={attempt} token={token.trim()} attempt={attempt} canStart={canStartAgent} onRunningChange={setAgentRunning} onFinish={refreshWorkspace} unsavedChanges={modified.size > 0} question={question} />
+        </Panel>
+        </PanelGroup>
       </div>
       <footer role="status" className="min-h-8 px-4 py-1 text-xs bg-ide-sidebar border-t border-ide-border">{message || 'Workspace connected.'}</footer>
       {reportOpen && submissionId && <SubmissionReport token={token.trim()} attempt={attempt} submissionId={submissionId} onClose={() => setReportOpen(false)} />}

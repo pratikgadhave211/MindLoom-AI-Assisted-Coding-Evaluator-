@@ -21,8 +21,8 @@ export function appendTimelineEvent(items, turn, event) {
   else if (event.type === 'tool_started') item = { role: 'tool', content: `${event.name} requested` };
   else if (event.type === 'tool_finished') item = { role: 'tool', content: `${event.name}: ${event.status}` };
   else if (event.type === 'answer') item = { role: 'assistant', content: event.message };
-  else if (event.type === 'usage_update') item = { role: 'progress', content: `Model calls: ${event.model_calls}. Estimated model cost: ${event.estimated_model_usd == null ? 'unavailable' : '$' + event.estimated_model_usd.toFixed(6)}.` };
   else if (event.type === 'error') item = { role: 'error', content: event.message || 'The agent turn failed.' };
+  else if (event.type === 'files_changed') item = { role: 'files_changed', files: event.files || [], error: event.error };
   else return items;
   return [...items, key ? { ...item, event_key: key } : item];
 }

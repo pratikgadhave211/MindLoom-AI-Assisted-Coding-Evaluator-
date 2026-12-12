@@ -9,7 +9,9 @@ def check_tool_call(call, risk_checker=None, available_tools=None):
     """Return an allow, approval, or block decision with a short reason."""
     try:
         validated = validate_tool_call(call, available_tools)
-    except (ValueError, TypeError, AttributeError):
+    except ValueError as error:
+        return {"decision": "block", "reason": str(error)}
+    except (TypeError, AttributeError):
         return {"decision": "block", "reason": "Unknown tool or invalid arguments."}
     args = validated["args"]
     if "path" in args:

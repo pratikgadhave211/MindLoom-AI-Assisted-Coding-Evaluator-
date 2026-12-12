@@ -48,3 +48,16 @@ def test_nvidia_model_accepts_tools_and_requested_settings(monkeypatch):
     assert captured['temperature'] == 0.4
     assert captured['top_p'] == 0.95
     assert captured['model_kwargs']['chat_template_kwargs'] == {'enable_thinking': True}
+
+
+def test_nvidia_text_model_can_override_council_without_changing_config(monkeypatch):
+    from coding_agent.config import Config
+    from coding_agent.runtime.model import make_text_model
+    captured = {}
+    class Model:
+        def __init__(self, **kwargs): captured.update(kwargs)
+    monkeypatch.setattr('coding_agent.runtime.model.ChatNVIDIA', Model)
+    config = Config(model='nvidia/original', api_key='test-key', provider='nvidia')
+    make_text_model(config, for_report=True, model_name='nvidia/nemotron-3.5-bolt-e4b')
+    assert captured['model'] == 'nvidia/nemotron-3.5-bolt-e4b'
+    assert config.model == 'nvidia/original'

@@ -32,9 +32,11 @@ ACTIVE_TIME_LIMIT = 300
 GUARDRAIL_MESSAGE = "I can't help with that request. Please rephrase it or provide more context so I can help."
 ORIGINAL_INSTRUCTIONS = "You are a coding assistant. Inspect and edit the workspace using the available tools. Run tests when appropriate. Report actual tool results and do not claim tests passed if they failed or were not run."
 INSTRUCTIONS = ORIGINAL_INSTRUCTIONS + (
-    " Give brief user-facing progress updates at meaningful findings, changes of direction, blockers, "
-    "or when starting verification. Do not narrate every tool call. "
+    " Give brief user-facing progress updates when you have a useful finding, decision, blocker, "
+    "or are starting verification. Explain what you learned and what you plan to do next; "
+    "do not merely narrate tool names or every tool call. "
     "When continuing, include the update with the next tool request. "
+    "Workspace commands start in /workspace/challenge. "
     "Base claims on actual results and do not reveal private reasoning. "
     "Use set_env_secret to place a secret placeholder in the root .env when the user asks. "
     "Never write placeholders using edit_file or run_command. Report only actual tool results."
@@ -56,6 +58,11 @@ class AgentState(TypedDict, total=False):
     deadline: float
     progress: dict
     stopped: bool
+    loop_review: bool
+    loop_alerts: int
+    loop_window_start: int
+    blocked_commands: dict
+    retry_approved_call: str | None
 
 
 def build_graph(model, workspace=None, checkpointer=None, input_checker=None, tool_checker=None, output_checker=None, response_checker=None,
@@ -127,7 +134,8 @@ def build_graph(model, workspace=None, checkpointer=None, input_checker=None, to
                                 if state.get("input_guardrail", {}).get("flagged") is True else "ask_model")
     graph.add_edge("reject_input", END)
     graph.add_conditional_edges("ask_model", after_model)
-    graph.add_conditional_edges("check_tool_progress", lambda state: END if state.get("error") else next_tool(state))
+    graph.add_conditional_edges("check_tool_progress", lambda state: END if state.get("error") else
+                                "ask_model" if state.get("loop_review") else next_tool(state))
     for name in tool_names | {"invalid_tool"}:
         graph.add_conditional_edges(name, after_tool)
     graph.add_edge("show_result", END)

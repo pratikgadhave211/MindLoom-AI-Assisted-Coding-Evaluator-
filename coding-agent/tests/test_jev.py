@@ -1,6 +1,21 @@
 import pytest
 
 
+def test_response_safety_uses_each_agent_policy(monkeypatch):
+    from coding_agent.runtime.jev import check_response_safety
+    seen = []
+    class Response:
+        def raise_for_status(self): pass
+        def json(self): return {"answers": {"response_risk": {"noul": 0.1}}}
+    def post(url, headers, json, timeout):
+        seen.append(json['questions']['response_risk']['instructions'])
+        return Response()
+    monkeypatch.setattr('coding_agent.runtime.jev.httpx.post', post)
+    for role in ('code', 'collaboration', 'verification', 'compactor', 'report'):
+        assert check_response_safety('output', 'fake-key', policy=role) == 0.1
+    assert len(set(seen)) == 5
+
+
 def test_jev_receives_prompt_and_returns_score(monkeypatch):
     from coding_agent.runtime.jev import check_input_safety
 

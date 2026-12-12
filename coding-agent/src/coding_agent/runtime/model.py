@@ -4,13 +4,13 @@ from langchain_nvidia_ai_endpoints import ChatNVIDIA
 from openrouter import OpenRouter
 
 
-def make_text_model(config, for_report=False):
+def make_text_model(config, for_report=False, timeout_seconds=90, model_name=None):
     """Create the configured model without binding workspace tools."""
     if config.provider == "nvidia":
         options = {"max_tokens": 2500} if for_report else {}
-        return ChatNVIDIA(model=config.model, api_key=config.api_key, temperature=0.4, top_p=0.95,
+        return ChatNVIDIA(model=model_name or config.model, api_key=config.api_key, temperature=0.4, top_p=0.95,
                           model_kwargs={"chat_template_kwargs": {"enable_thinking": not for_report}},
-                          timeout=90, **options)
+                          timeout=timeout_seconds, **options)
     if config.provider == "groq":
         return ChatGroq(model=config.model, api_key=config.api_key, timeout=30, max_retries=0)
     # Explicitly disable SDK retries so a rate limit is reported promptly.

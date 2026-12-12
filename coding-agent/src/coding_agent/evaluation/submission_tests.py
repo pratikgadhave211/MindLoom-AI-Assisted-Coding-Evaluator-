@@ -20,7 +20,7 @@ BEHAVIORS = {
     'Invalid and out-of-range pages return 404',
     'Empty search results are a valid first page',
 }
-CHECKS = Path(__file__).resolve().parents[3] / 'challenges/flaskr-secure-search/hidden_http.py'
+CHECKS = Path(__file__).resolve().parents[3] / 'challenges/flaskr-secure-search/tests/hidden_http.py'
 
 
 def solution_result(correctness):
@@ -95,6 +95,10 @@ def run_checks(snapshot, submission_id=None):
                 any(not isinstance(item, dict) or item.get('status') not in ('passed', 'failed') for item in behaviors)):
             raise ValueError('Invalid test result')
         passed = sum(item['status'] == 'passed' for item in behaviors)
+        manifest = json.loads((CHECKS.parent / 'test_manifest.json').read_text(encoding='utf-8'))
+        if set(manifest) != BEHAVIORS:
+            raise ValueError('Invalid test manifest')
+        behaviors = [dict(item, **manifest[item['name']]) for item in behaviors]
         return {'status': 'completed', 'behaviors': behaviors, 'passed': passed, 'total': len(behaviors)}
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, json.JSONDecodeError):
         return {'status': 'could_not_evaluate', 'reason': 'The challenge checks could not complete.'}

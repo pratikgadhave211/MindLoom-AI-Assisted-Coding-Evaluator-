@@ -88,9 +88,9 @@ def run_turn(prompt, workspace, memory, thread_id, config, publish):
     response_safety = (lambda text: check_response_safety(text, config.jev_api_key)) if config.jev_api_key else None
     graph = build_graph(model, workspace=workspace, checkpointer=memory,
                         input_checker=lambda text: check_input(text, safety),
-                        tool_checker=lambda call, prompt: check_tool_risk(call, prompt, tool_safety),
-                        output_checker=lambda name, text: check_tool_output(name, text, output_safety),
-                        response_checker=lambda text, calls: check_response(text, calls, response_safety),
+                        tool_checker=lambda call, prompt: check_tool_risk(call, prompt, tool_safety, scan_pii=False),
+                        output_checker=lambda name, text: check_tool_output(name, text, output_safety, scan_pii=False),
+                        response_checker=lambda text, calls: check_response(text, calls, response_safety, scan_pii=False),
                         memory_search=memory_search, prepare_model_context=prepare_model_context)
     options = {"configurable": {"thread_id": thread_id}}
     prepare_checkpoint(graph, options, workspace)
@@ -101,6 +101,7 @@ def run_turn(prompt, workspace, memory, thread_id, config, publish):
     tools_since_update = 0
     tool_failed = False
     last_tool = ''
+    last_tool_failed = False
     usage_calls = 0
     total_input = 0
     total_output = 0
@@ -155,6 +156,8 @@ def run_turn(prompt, workspace, memory, thread_id, config, publish):
                 pending = payload.get("input", {}).get("pending_calls", [])
                 call = pending[0][1] if pending else {}
                 tool_event = {"type": "tool_started", "name": call.get('name') or name, "call_id": call.get("id")}
+                if isinstance(call.get('args'), dict):
+                    tool_event['args'] = call['args']
                 path = call.get('args', {}).get('path')
                 if isinstance(path, str):
                     tool_event['path'] = path[:1024]
@@ -164,7 +167,8 @@ def run_turn(prompt, workspace, memory, thread_id, config, publish):
                 if calls:
                     call = calls[-1]
                     tools_since_update += 1
-                    tool_failed = tool_failed or call.get('status') != 'completed'
+                    last_tool_failed = call.get('status') != 'completed'
+                    tool_failed = tool_failed or last_tool_failed
                     last_tool = call.get('name') or name
                     tool_event = {"type": "tool_finished", "name": last_tool, "call_id": call.get("id"),
                                   "status": call.get("status"), "result": str(call.get("result", ""))[:4096]}

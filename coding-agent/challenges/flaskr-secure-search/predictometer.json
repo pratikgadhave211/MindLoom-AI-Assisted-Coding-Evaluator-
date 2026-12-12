@@ -6,5 +6,5 @@
   "relevant_files": ["flaskr/blog.py", "flaskr/templates/blog/index.html", "tests/test_challenge_visible.py"],
   "expected_files": ["flaskr/blog.py", "flaskr/templates/blog/index.html"],
   "example_patterns": ["check_author=True"],
-  "reference_patch": "reference.patch"
+  "reference_patch": "reference/reference.patch"
 }

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, Check, Code2, Flame, Search, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, Check, Code2, FileText, Flame, Search, Sparkles } from 'lucide-react';
 import { createWorkspaceApi } from './workspaceApi';
 import SubmissionReport from './components/SubmissionReport';
 import Loading from './components/Loading';
+import Brand from './components/Brand';
 import './product.css';
 
 const api = createWorkspaceApi('');
@@ -15,9 +16,9 @@ function Header({ current, signedIn }) {
       if (response.ok) { sessionStorage.removeItem('workspace_attempt'); window.location.assign('/'); }
     } catch { /* Keep the user on the page if the server is unavailable. */ }
   }
-  return <header className="product-header"><a href="/" className="product-logo"><span className="product-mark" />MindLoom<span className="product-dot">.</span></a>
+  return <header className="product-header"><a href="/" className="product-logo" aria-label="MindLoom home"><Brand /></a>
     <nav aria-label="Main navigation"><a className={current === 'problems' ? 'active' : ''} href="/problems">Challenges</a><a className={current === 'profile' ? 'active' : ''} href="/profile">Profile</a></nav>
-    {signedIn && <button type="button" onClick={signOut} className="product-signout">Sign out</button>}<a href="/app" className="product-header-action">Open workspace <ArrowUpRight size={15} /></a></header>;
+    {signedIn && <button type="button" onClick={signOut} className="product-signout">Sign out</button>}</header>;
 }
 
 function Shell({ current, children, signedIn = false }) {
@@ -49,7 +50,12 @@ function Heatmap({ activity }) {
     const date = new Date(end - (363 - index) * 86400000).toISOString().slice(0, 10);
     return { date, count: activity[date] || 0 };
   });
-  return <><div className="heatmap-scroll"><div className="heatmap" role="img" aria-label="Submission activity over the past 364 days, in UTC. Open the daily activity list for details.">
+  const months = [];
+  for (let week = 0; week < 52; week++) {
+    const month = days[week * 7].date.slice(0, 7);
+    if (!months.length || months[months.length - 1].month !== month) months.push({ month, week });
+  }
+  return <><div className="heatmap-scroll"><div className="heatmap-months" aria-hidden="true">{months.map(({ month, week }) => <span key={month} style={{ gridColumn: week + 1 }}>{new Date(`${month}-01T00:00:00Z`).toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })}</span>)}</div><div className="heatmap" role="img" aria-label="Submission activity over the past 364 days, in UTC. Open the daily activity list for details.">
     {days.map(({ date, count }) => <span key={date} className={`heatmap-day heat-${Math.min(count, 4)}`} title={`${date}: ${count} submission${count === 1 ? '' : 's'}`} aria-label={`${date}: ${count} submissions`} />)}
   </div></div><div className="heatmap-foot"><span>Past 52 weeks · submission days · UTC</span><span className="heatmap-legend">Less <i className="heat-0" /><i className="heat-1" /><i className="heat-2" /><i className="heat-3" /><i className="heat-4" /> More</span></div><details className="activity-details"><summary>View daily activity</summary>{Object.entries(activity).length ? <ul>{Object.entries(activity).sort(([a], [b]) => b.localeCompare(a)).map(([day, count]) => <li key={day}>{day}: {count} submission{count === 1 ? '' : 's'}</li>)}</ul> : <p>No submissions yet.</p>}</details></>;
 }
@@ -57,21 +63,21 @@ function Heatmap({ activity }) {
 export function ProfilePage() {
   const { data, error } = useData(() => api.profile());
   const [report, setReport] = useState(null);
-  const [extra, setExtra] = useState([]);
-  const [visible, setVisible] = useState(8);
+  const [pageItems, setPageItems] = useState(null);
+  const [pageNumber, setPageNumber] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState('');
   if (!data) return <Shell current="profile"><PageState error={error} /></Shell>;
   const { user, summary, attempts, recent_submissions } = data;
-  const submissions = [...recent_submissions, ...extra];
-  async function showMore() {
-    if (visible < submissions.length) { setVisible(Math.min(visible + 8, submissions.length)); return; }
+  const pageSize = 5;
+  const submissions = pageItems ?? recent_submissions.slice(0, pageSize);
+  async function showPage(nextPage) {
     setLoadingMore(true); setMoreError('');
     try {
-      const page = await api.profileSubmissions(50, submissions.length);
-      setExtra([...extra, ...page.submissions]);
-      setVisible(visible + 8);
-    } catch { setMoreError('Could not load more submissions.'); }
+      const page = await api.profileSubmissions(pageSize, nextPage * pageSize);
+      setPageItems(page.submissions);
+      setPageNumber(nextPage);
+    } catch { setMoreError('Could not load submissions. Please try again.'); }
     finally { setLoadingMore(false); }
   }
   const name = user.display_name || user.email?.split('@')[0] || 'Developer';
@@ -81,19 +87,25 @@ export function ProfilePage() {
     seenChallenges.add(item.challenge_id);
     return true;
   });
+  const currentAttempt = recentAttempts.find(item => summary.challenge_status[item.challenge_id] !== 'solved');
+  const latestReport = recent_submissions.find(item => item.status === 'completed');
   return <Shell current="profile" signedIn>
     <div className="page-breadcrumb"><span>YOUR SPACE</span><span>/</span><span>PROFILE</span></div>
-    <section className="profile-hero"><div className="profile-identity"><div className="profile-avatar">{user.picture_url ? <img src={user.picture_url} alt="" referrerPolicy="no-referrer" /> : name[0].toUpperCase()}</div><div><p className="product-eyebrow">YOUR PROFILE</p><h1>Good to see you, <em>{name}.</em></h1><p className="profile-email">{user.email}</p></div></div><a href="/problems" className="product-button">Find your next challenge <ArrowUpRight size={17} /></a></section>
+    <section className="profile-hero"><div className="profile-identity"><div className="profile-avatar">{user.picture_url ? <img src={user.picture_url} alt="" referrerPolicy="no-referrer" /> : name[0].toUpperCase()}</div><div><p className="product-eyebrow">YOUR PRACTICE PROFILE</p><h1>{name}</h1><p className="profile-email">{user.email}</p></div></div><a href="/problems" className="profile-explore">Explore challenges <ArrowUpRight size={17} /></a></section>
     <section className="profile-stats" aria-label="Progress overview">
       <div><span>CHALLENGES SOLVED <Check size={15} /></span><strong>{summary.solved.toString().padStart(2, '0')}</strong><small>Distinct challenges</small></div>
       <div><span>ATTEMPTED <Code2 size={15} /></span><strong>{summary.attempted.toString().padStart(2, '0')}</strong><small>Challenges explored</small></div>
       <div><span>CHECKS PASSED <Sparkles size={15} /></span><strong>{summary.checks_passed_percent == null ? '—' : `${summary.checks_passed_percent}%`}</strong><small>{summary.accuracy_challenges ? `Average across ${summary.accuracy_challenges} evaluated` : 'No evaluated submissions yet'}</small></div>
       <div><span>CURRENT STREAK <Flame size={15} /></span><strong>{summary.current_streak}<small className="stat-unit"> days</small></strong><small>Submission days · UTC</small></div>
     </section>
-    <section className="product-section activity-section"><div className="section-top"><div><p className="product-eyebrow">THE WORK ADDS UP</p><h2>Show up. <em>Build better.</em></h2></div><div className="activity-meta"><strong>{summary.active_days}</strong> active days <span>·</span> <strong>{summary.longest_streak}</strong> longest streak</div></div><Heatmap activity={summary.activity} /></section>
+    <div className="profile-highlights">
+      <section className="profile-highlight"><div><p className="product-eyebrow">YOUR NEXT STEP</p><h2>{currentAttempt ? 'Pick up where you left off.' : 'Ready for a challenge?'}</h2><p>{currentAttempt ? currentAttempt.title : 'Explore a repository and start building with your AI partner.'}</p></div><a className="product-button" href={currentAttempt ? `/app?attempt=${encodeURIComponent(currentAttempt.id)}` : '/problems'}>{currentAttempt ? 'Resume challenge' : 'Explore challenges'} <ArrowRight size={16} /></a></section>
+      <section className="profile-highlight profile-latest"><div><p className="product-eyebrow">LATEST FEEDBACK</p><h2>{latestReport ? resultLabel[latestReport.result] || 'Report ready' : 'Your first report awaits.'}</h2><p>{latestReport ? `${latestReport.title} · ${dayLabel(latestReport.created_at)}` : 'Submit a challenge to see your feedback here.'}</p></div>{latestReport && <button type="button" className="profile-report-link" onClick={() => setReport(latestReport.id)}>View report <ArrowRight size={16} /></button>}</section>
+    </div>
+    <section className="product-section activity-section"><div className="section-top"><div><p className="product-eyebrow">YOUR PRACTICE</p><h2>Submission <em>activity.</em></h2></div><div className="activity-meta"><strong>{summary.active_days}</strong> active days <span>·</span> <strong>{summary.longest_streak}</strong> longest streak</div></div><Heatmap activity={summary.activity} /></section>
     <div className="profile-columns"><section className="product-section"><div className="section-top"><div><p className="product-eyebrow">KEEP GOING</p><h2>Your <em>challenges.</em></h2></div><a className="product-text-link" href="/problems">View all <ArrowRight size={16} /></a></div>
       {recentAttempts.length ? <div className="product-list">{recentAttempts.map(item => <div className="product-row" key={item.id}><span className="row-icon"><Code2 size={17} /></span><div className="row-copy"><strong>{item.title}</strong><small>Started {dayLabel(item.created_at)}</small></div><span className={`status-label ${summary.challenge_status[item.challenge_id] === 'solved' ? 'success' : ''}`}>{summary.challenge_status[item.challenge_id] === 'solved' ? 'Solved' : 'In progress'}</span><a href={`/app?attempt=${encodeURIComponent(item.id)}`} className="icon-link" aria-label={`Resume ${item.title}`}><ArrowUpRight size={17} /></a></div>)}</div> : <div className="product-empty"><Code2 size={21} /><p>No challenges yet. Your first one is waiting.</p><a href="/problems">Explore challenges <ArrowRight size={15} /></a></div>}</section>
-      <section className="product-section"><div className="section-top"><div><p className="product-eyebrow">THE RECAP</p><h2>Recent <em>submissions.</em></h2></div></div>{submissions.length ? <><div className="product-list">{submissions.slice(0, visible).map(item => <button type="button" onClick={() => setReport(item.id)} className="product-row report-row" key={item.id}><span className="row-icon"><ArrowDownRight size={17} /></span><span className="row-copy"><strong>{item.title}</strong><small>{dayLabel(item.created_at)}</small></span><span className={`status-label ${item.result === 'passed' ? 'success' : ''}`}>{resultLabel[item.result] || item.status.replaceAll('_', ' ')}</span><ArrowUpRight size={17} /></button>)}</div>{visible < summary.submissions && <button type="button" className="more-button" onClick={showMore} disabled={loadingMore}>{loadingMore ? 'Loading…' : 'Show more submissions'} <ArrowRight size={15} /></button>}{moreError && <p role="alert">{moreError}</p>}</> : <div className="product-empty"><CalendarDays size={21} /><p>Your reports will appear here after your first submission.</p></div>}</section></div>
+      <section className="product-section"><div className="section-top"><div><p className="product-eyebrow">THE RECAP</p><h2>Recent <em>submissions.</em></h2><p className="submission-hint">Open a submission to review its report.</p></div></div>{summary.submissions ? <><div className="submission-list" aria-busy={loadingMore}>{submissions.map(item => <button type="button" onClick={() => setReport(item.id)} className="product-row report-row submission-row" key={item.id}><span className="submission-icon"><FileText size={18} /></span><span className="row-copy"><strong>{item.title}</strong><small>{dayLabel(item.created_at)}</small></span><span className={`submission-status ${item.result === 'passed' ? 'success' : ''}`}>{resultLabel[item.result] || item.status.replaceAll('_', ' ')}</span><ArrowUpRight className="submission-arrow" size={17} /></button>)}</div><div className="submission-pagination"><span>{pageNumber * pageSize + 1}–{pageNumber * pageSize + submissions.length} of {summary.submissions}</span><div><button type="button" onClick={() => showPage(pageNumber - 1)} disabled={loadingMore || pageNumber === 0} aria-label="Previous submissions"><ArrowLeft size={16} /> Previous</button><button type="button" onClick={() => showPage(pageNumber + 1)} disabled={loadingMore || (pageNumber + 1) * pageSize >= summary.submissions}>Next <ArrowRight size={16} /></button></div></div>{moreError && <p role="alert">{moreError}</p>}</> : <div className="product-empty"><CalendarDays size={21} /><p>Your reports will appear here after your first submission.</p></div>}</section></div>
     {report && <SubmissionReport submissionId={report} fromProfile onClose={() => setReport(null)} />}
   </Shell>;
 }
@@ -104,9 +116,9 @@ export function ProblemsPage() {
   if (!data) return <Shell current="problems"><PageState error={error} /></Shell>;
   const items = data.list.filter(item => (item.title + ' ' + item.summary).toLowerCase().includes(search.toLowerCase()));
   const solvedActive = data.list.filter(item => data.summary.challenge_status[item.id] === 'solved').length;
-  return <Shell current="problems" signedIn><div className="page-breadcrumb"><span>THE PRACTICE ROOM</span><span>/</span><span>CHALLENGES</span></div><section className="problems-hero"><div><p className="product-eyebrow">REAL CODE. REAL DECISIONS.</p><h1>Pick a problem.<br /><em>See where it takes you.</em></h1><p>Broken repositories, an AI partner, and room to figure it out. Start where you're curious.</p></div><div className="problems-hero-note"><span>YOUR PROGRESS</span><strong>{solvedActive}<small> / {data.list.length}</small></strong><p>challenges solved</p></div></section>
-    <div className="library-bar"><div><p className="product-eyebrow">THE LIBRARY</p><h2>Choose your <em>next challenge.</em></h2></div><label className="product-search"><Search size={17} /><input aria-label="Search challenges" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search challenges" /></label></div>
-    <div className="challenge-list">{items.length ? items.map((item, index) => <a className="challenge-item" href={`/problems/${encodeURIComponent(item.id)}`} key={item.id}><span className="challenge-index">{String(index + 1).padStart(2, '0')}</span><span className="challenge-copy"><span className="product-eyebrow">REPOSITORY CHALLENGE</span><strong>{item.title}</strong><small>{item.summary}</small></span><span className={`status-label ${data.summary.challenge_status[item.id] === 'solved' ? 'success' : ''}`}>{data.summary.challenge_status[item.id] === 'solved' ? 'Solved' : data.summary.challenge_status[item.id] === 'attempted' ? 'In progress' : 'Not started'}</span><span className="challenge-arrow"><ArrowUpRight size={20} /></span></a>) : <div className="product-empty">No challenges match your search.</div>}</div>
+  return <Shell current="problems" signedIn><div className="page-breadcrumb"><span>THE PRACTICE ROOM</span><span>/</span><span>CHALLENGES</span></div><section className="problems-hero"><div><p className="product-eyebrow">YOUR PRACTICE ROOM</p><h1>Find your next <em>challenge.</em></h1><p>Choose a challenge to read the brief, then open the repository and work through it with your AI partner.</p></div><div className="problems-hero-note"><span>YOUR PROGRESS</span><strong>{solvedActive}<small> / {data.list.length}</small></strong><p>challenges solved</p></div></section>
+    <div className="library-bar"><div><p className="product-eyebrow">EXPLORE THE LIBRARY</p><h2>Available challenges</h2><p className="library-hint">Select a challenge to see the problem and decide when to start.</p></div><label className="product-search"><Search size={17} /><input aria-label="Search challenges" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search challenges" /></label></div>
+    <div className="challenge-list">{items.length ? items.map((item, index) => <a className="challenge-item" href={`/problems/${encodeURIComponent(item.id)}`} key={item.id}><span className="challenge-index">{String(index + 1).padStart(2, '0')}</span><span className="challenge-copy"><span className="product-eyebrow">REPOSITORY CHALLENGE</span><strong>{item.title}</strong><small>{item.summary}</small></span><span className={`status-label ${data.summary.challenge_status[item.id] === 'solved' ? 'success' : ''}`}>{data.summary.challenge_status[item.id] === 'solved' ? 'Solved' : data.summary.challenge_status[item.id] === 'attempted' ? 'In progress' : 'Not started'}</span><span className="challenge-arrow">View brief <ArrowRight size={16} /></span></a>) : <div className="product-empty">No challenges match your search.</div>}</div>
     <div className="library-close"><span>Every good fix starts with a better question.</span><a href="/profile">See your progress <ArrowRight size={16} /></a></div></Shell>;
 }
 

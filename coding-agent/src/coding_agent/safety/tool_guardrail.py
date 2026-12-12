@@ -5,17 +5,17 @@ from pathlib import Path
 
 from nemoguardrails import LLMRails, RailsConfig
 
-from .privacy import RESERVED, protect_prompt
+from .privacy import RESERVED, protect_prompt, redact_secrets
 
 
-def check_tool_risk(call, user_prompt, jev_checker):
+def check_tool_risk(call, user_prompt, jev_checker, scan_pii=True):
     """Mask detectable secrets, then ask the configured Jev action about the call."""
     if jev_checker is None:
         return {"status": "unavailable", "score": None}
     # Existing placeholders are labels, not recoverable values; don't send them as real secrets.
     text = json.dumps({"request": user_prompt, "tool": call["name"], "args": call["args"]}, ensure_ascii=False)
     text = RESERVED.sub("[REDACTED]", text)
-    protected, _ = protect_prompt(text)
+    protected = protect_prompt(text)[0] if scan_pii else redact_secrets(text)
     config = RailsConfig.from_path(str(Path(__file__).resolve().parents[3] / "guardrails"))
     # Select the separate tool flow without running it on normal user prompts.
     config.rails.input.flows = [config.custom_data["tool_input_flow"]]

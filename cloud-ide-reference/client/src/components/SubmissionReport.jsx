@@ -25,7 +25,13 @@ function FeedbackGroup({ title, items }) {
   return <section className="sr-report-group"><h3>{title}</h3>
     {items?.length ? items.map((item, index) => <div className="sr-report-item" key={index}>
       <strong>{item.title}</strong><p>{item.explanation}</p>
-      <small>{item.evidence_ids.join(' · ')}</small>
+      <small>{(item.evidence_ids || []).map((id, refIndex) => <React.Fragment key={id}>
+        {refIndex > 0 && ' · '}
+        <a href={`#report-evidence-${encodeURIComponent(id)}`} onClick={() => {
+          const evidence = document.getElementById('report-evidence');
+          if (evidence) evidence.open = true;
+        }}>{id}</a>
+      </React.Fragment>)}</small>
     </div>) : <p className="sr-empty">Not enough supported evidence for this section.</p>}
   </section>;
 }
@@ -90,7 +96,7 @@ export default function SubmissionReport({ token, attempt, submissionId, onClose
           </div>
         </div>
         <div className="sr-grid"><section className="sr-section sr-checks"><div className="sr-section-head"><div><p className="sr-eyebrow">THE DETAILS <span> / 02</span></p><h2>What was checked<span>.</span></h2></div><span className="sr-section-count">{available ? checks.passed + ' / ' + checks.total : 'UNAVAILABLE'}</span></div>
-          {behavior.length ? <ul className="sr-check-list">{behavior.map((item, index) => <li key={item.name + '-' + index}><span className={'sr-check-icon ' + (item.status === 'passed' ? 'passed' : 'failed')}>{item.status === 'passed' ? <Check size={14}/> : <X size={14}/>}</span><span>{item.name}</span><small>{item.status === 'passed' ? 'PASSED' : 'NEEDS WORK'}</small></li>)}</ul> : <p className="sr-empty">No completed behavior checks are available for this submission.</p>}
+          {behavior.length ? <ul className="sr-check-list">{behavior.map((item, index) => <li key={item.name + '-' + index}><span className={'sr-check-icon ' + (item.status === 'passed' ? 'passed' : 'failed')}>{item.status === 'passed' ? <Check size={14}/> : <X size={14}/>}</span><span>{item.name}{item.priority && <small> · {item.priority} priority</small>}</span><small>{item.status === 'passed' ? 'PASSED' : 'NEEDS WORK'}</small></li>)}</ul> : <p className="sr-empty">No completed behavior checks are available for this submission.</p>}
           <div className="sr-check-footer">Visible tests <span>{checks.visible_tests?.status?.replaceAll('_', ' ') || 'unavailable'}</span><small>Candidate-controlled tests</small></div>
         </section>
         <aside className="sr-side"><div className="sr-next"><p className="sr-eyebrow"><Sparkles size={14}/> YOUR NEXT MOVE</p><h3>{needsWork.length ? 'Start here.' : available && report.result === 'passed' ? 'Keep the momentum.' : 'Take another look.'}</h3><p>{needsWork.length ? 'Review the “' + needsWork[0].name + '” behavior and inspect its related code.' : available && report.result === 'passed' ? 'Your solution passed the behavior checks. Explore the feedback below to reflect on your approach.' : 'Once the checks can run, your results will show what to investigate next.'}</p><span className="sr-next-arrow"><ArrowUpRight size={19}/></span></div>
@@ -120,7 +126,7 @@ export default function SubmissionReport({ token, attempt, submissionId, onClose
             {review.status === 'ready' && !(summary.observations || []).length && !(summary.improvements || []).length && <p className="sr-empty">No supported findings were available for this attempt.</p>}
           </>}
           {(summary.unresolved || []).length > 0 && <p className="sr-disclosure">Some questions remain unresolved.</p>}
-          {(report.evidence || []).length > 0 && <details className="sr-evidence"><summary>Review cited evidence <ArrowUpRight size={15}/></summary>{report.evidence.map(item => <div key={item.id}><strong>{item.id}</strong><pre>{item.text}</pre></div>)}</details>}
+          {(report.evidence || []).length > 0 && <details className="sr-evidence" id="report-evidence"><summary>Evidence available for review <ArrowUpRight size={15}/></summary><p>These records were available to the review; they are not individual citations for each finding.</p>{report.evidence.map(item => <div id={`report-evidence-${encodeURIComponent(item.id)}`} key={item.id}><strong>{item.id}</strong><pre>{item.text}</pre></div>)}</details>}
         </section>
         {(report.evidence_incomplete || report.activity_order_incomplete) && <div className="sr-disclosure">{report.evidence_incomplete && <p>Some activity or file changes could not be fully tracked.</p>}{report.activity_order_incomplete && <p>The timing of editor and terminal activity relative to chat may be incomplete.</p>}</div>}
         <footer className="sr-footer"><span>MINDLOOM <span className="sr-mark">✳</span></span><span>BUILD. REFLECT. REPEAT.</span></footer>
