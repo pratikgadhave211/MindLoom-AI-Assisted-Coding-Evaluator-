@@ -65,7 +65,7 @@ def test_real_submission_checks_distinguish_broken_and_correct_code(tmp_path, fi
     shutil.copytree(root / 'broken-repos/flaskr-secure-search', work,
                     ignore=shutil.ignore_patterns('__pycache__', '.pytest_cache', '*.pyc'))
     if fixed:
-        subprocess.run(['git', 'apply', str(root / 'coding-agent/challenges/flaskr-secure-search/reference.patch')],
+        subprocess.run(['git', 'apply', str(root / 'coding-agent/challenges/flaskr-secure-search/reference/reference.patch')],
                        cwd=work, check=True, capture_output=True)
     attempt = start_workspace(work)
     snapshot = None

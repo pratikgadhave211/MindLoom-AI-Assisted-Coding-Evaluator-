@@ -46,7 +46,8 @@ def make_ask_model(model, prepare_model_context, response_checker, MODEL_CALL_LI
             pending += [(False, call) for call in response.tool_calls]
             update = {"response": response, "messages": messages + [response], "model_count": (0 if reset else state.get("model_count", 0)) + 1, "pending_calls": pending}
             if reset:
-                update.update(tool_count=0, deadline=reset_deadline, progress={})
+                update.update(tool_count=0, deadline=reset_deadline, progress={}, loop_alerts=0, loop_review=False,
+                              loop_window_start=len(state.get('tool_calls', [])))
             return update
         except Exception as error:
             log_error('model error', error)

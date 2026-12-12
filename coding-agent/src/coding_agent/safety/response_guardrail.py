@@ -5,21 +5,25 @@ from pathlib import Path
 
 from nemoguardrails import LLMRails, RailsConfig
 
-from .privacy import RESERVED, protect_prompt
+from .privacy import RESERVED, protect_prompt, redact_secrets
 
 WITHHELD = "Response withheld because the safety check could not approve it."
 # Provisional; evaluate against labeled response examples before relying on it.
 RISK_THRESHOLD = 0.55
 
 
-def check_response(text, tool_calls, jev_checker, verify_action_claims=True):
+def check_response(text, tool_calls, jev_checker, verify_action_claims=True, scan_pii=True, mask_sensitive=True):
     """Mask detected sensitive values and assess the response with NeMo and Jev."""
     if not text:
         return {"status": "allowed", "content": ""}
     if jev_checker is None or not isinstance(text, str):
         return {"status": "unavailable", "content": WITHHELD}
     try:
-        protected, _ = protect_prompt(RESERVED.sub("[REDACTED]", text))
+        if mask_sensitive:
+            text = RESERVED.sub("[REDACTED]", text)
+            protected = protect_prompt(text)[0] if scan_pii else redact_secrets(text)
+        else:
+            protected = text
         config = RailsConfig.from_path(str(Path(__file__).resolve().parents[3] / "guardrails"))
         config.rails.input.flows = [config.custom_data["response_output_flow"]]
         rails = LLMRails(config)

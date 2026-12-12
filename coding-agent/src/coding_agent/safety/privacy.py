@@ -6,8 +6,25 @@ from presidio_anonymizer import AnonymizerEngine
 from presidio_anonymizer.entities import OperatorConfig, RecognizerResult
 
 from .pii_analyzer import analyze_prompt
+from .pii_patterns import SECRET
 
 RESERVED = re.compile(r"\[(?:SECRET|PERSON|EMAIL|PHONE|ADDRESS|SENSITIVE)_\d+\]", re.IGNORECASE)
+
+# Known key formats and explicit credential assignments are still removed from
+# tool/model content even when broad name and contact detection is disabled.
+CREDENTIAL = re.compile(r'''(?i)(\b(?:password|api[_-]?key|access[_-]?token|client[_-]?secret)\b["']?\s*(?:[:=]|\bis\b)\s*)(?:"([^"]+)"|'([^']+)'|([^\s,;}]+))''')
+
+
+def redact_secrets(text):
+    text = RESERVED.sub('[REDACTED]', text)
+    text = SECRET.sub('[REDACTED]', text)
+    def redact(match):
+        value = match.group(2) or match.group(3) or match.group(4)
+        if not (match.group(2) or match.group(3)) and (len(value) < 8 or '(' in value):
+            return match.group(0)
+        quote = '"' if match.group(2) else "'" if match.group(3) else ''
+        return match.group(1) + quote + '[REDACTED]' + quote
+    return CREDENTIAL.sub(redact, text)
 
 
 def protect_prompt(text, detector=None, secret_store=None):

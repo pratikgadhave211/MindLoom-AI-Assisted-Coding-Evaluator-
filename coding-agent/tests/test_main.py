@@ -16,6 +16,10 @@ def fake_checkpoint_database(monkeypatch):
     monkeypatch.setattr(main, "open_memory", fake_memory)
     monkeypatch.setattr(main, "get_workspace", lambda memory, thread_id: None)
     monkeypatch.setattr(main, "save_workspace", lambda memory, thread_id, volume: None)
+    monkeypatch.setattr(main, "protect_prompt", lambda prompt, **kwargs: (prompt, 0))
+    monkeypatch.setattr(main, "check_tool_risk", lambda *args, **kwargs: {"status": "checked", "score": 0})
+    monkeypatch.setattr(main, "check_tool_output", lambda name, text, checker, **kwargs: {"status": "allowed", "content": text})
+    monkeypatch.setattr(main, "check_response", lambda text, calls, checker, **kwargs: {"status": "allowed", "content": text})
 
 
 def test_terminal_shows_tool_result(monkeypatch, capsys, tmp_path):

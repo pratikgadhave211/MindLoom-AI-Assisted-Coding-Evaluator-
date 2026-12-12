@@ -1,9 +1,9 @@
 """Focused instructions for the three review experts."""
 
 ROLES = {
-    'code': 'Review the submitted code against the challenge and test results.',
-    'collaboration': 'Review how the user directed and corrected the coding agent.',
-    'verification': 'Review investigation, test results, errors and problem-solving decisions.',
+    'code': 'Assess solution strengths and gaps against requirements and checks; suggest concepts to study without code.',
+    'collaboration': 'Assess recorded prompt clarity and how the user directed the agent; do not assume unrecorded actions.',
+    'verification': 'Assess recorded investigation, test results, errors and verification decisions; distinguish claims from checks.',
 }
 
 INSTRUCTIONS = (

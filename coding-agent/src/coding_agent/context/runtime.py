@@ -11,7 +11,7 @@ from langsmith import tracing_context
 from .budget import ContextBudget
 from .manager import prepare_context
 from .memory import create_vector_memory
-from ..safety.privacy import RESERVED, protect_prompt
+from ..safety.privacy import redact_secrets
 
 
 def create_memory_search(connection, chat_id, config):
@@ -49,7 +49,7 @@ def create_context_handler(config, connection, chat_id, tools, warn=None):
 
     def protect(text):
         # The original messages remain in the checkpointer; only protected text leaves for summarization.
-        return protect_prompt(RESERVED.sub('[PROTECTED]', text))[0]
+        return redact_secrets(text)
 
     def summarize(messages):
         nonlocal model, previous_keys, previous_summary, source_ids

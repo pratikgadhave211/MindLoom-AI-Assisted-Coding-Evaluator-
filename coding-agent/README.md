@@ -120,9 +120,10 @@ can request a controlled write of a secret placeholder to the workspace root
 `.env`; secrets are unavailable after the turn or a backend restart. The
 workspace and tool outputs are not yet protected from reading `.env`, so use
 fictional secrets only until tool and network protections are implemented.
-Missing models or a scanner failure block the prompt. Detection is
-incomplete and may flag ordinary words; tool results, existing chat history,
-and workspace files are not yet protected by this prompt-only feature.
+Missing models or a scanner failure block the prompt. The input filter ignores
+organization detections, partial-word person matches, and common generic coding
+roles; this reduces false positives but can miss sensitive information. Broad
+PII scanning is applied to prompts, not coding-agent tool results or responses.
 Retries use a keyed fingerprint derived from `AGENT_API_TOKEN`; changing that
 token prevents matching old fingerprinted requests.
 
@@ -152,7 +153,7 @@ it. A resumed user request must inspect the workspace before trying again.
 
 After the hard checks, NeMo runs the tool-input flow configured by
 `guardrails/config.yml` and described by `guardrails/tool_input_policy.txt`.
-It masks detectable sensitive text before sending the request and tool arguments
+It masks known credential patterns before sending the request and tool arguments
 to Jev. A tool-risk score above 0.55, or an unavailable check, requires approval;
 the existing hard blocks and approval requirements take priority. The threshold
 is provisional and has not been calibrated for tool calls. The check runs again
@@ -163,32 +164,35 @@ Approval does not make shell commands, test code or network access safe.
 
 ### Tool output guardrail
 
-Before a tool result is returned to the model, the output guardrail limits long
-results, masks detected sensitive data and uses the NeMo tool-result flow with
+Before a tool result is returned to the coding model, the output guardrail limits long
+results, masks known key formats and explicit credential assignments, and uses the NeMo tool-result flow with
 Jev and `guardrails/tool_output_policy.txt`. Results that are flagged or cannot
 be checked are withheld. The 0.55 risk threshold is provisional and needs testing
 against labeled tool-output examples. Results over 12,000 characters retain the
 beginning and end only. Tool internals are not traced before this check; other
-trace data can still contain sensitive information that detection misses. Use
-fictional secrets while testing this protection.
+trace data can still contain sensitive information that detection misses. Names,
+emails, and unrecognized secrets in workspace output may be sent to Jev and the
+model. Use fictional secrets while testing this protection.
 
 The progress manager pauses for continuation after 50 tool calls, 25 model calls,
-five minutes between operations, or ten consecutive identical failures or read-only results after
-the first five model calls. Approval resets the active allowance, not the chat or
-cumulative usage. Set `MODEL_INPUT_PRICE_PER_MILLION` and
-`MODEL_OUTPUT_PRICE_PER_MILLION` in `.env` to show a model-cost estimate every five
-model calls; without prices or provider usage, cost is unavailable. Jev costs are
+or five minutes of active work. Ordinary tool approval does not reset those limits.
+After three identical outcomes in the recent tool window, the pending repeat is
+not run: the model gets a progress-monitor result and can stop or choose a different
+action. If it keeps proposing repeated actions after three warnings, the run stops.
+Set `MODEL_INPUT_PRICE_PER_MILLION` and `MODEL_OUTPUT_PRICE_PER_MILLION` in `.env`
+to record a model-cost estimate every five model calls; without prices or provider usage,
+cost is unavailable. Usage updates do not appear as chat commentary. Jev costs are
 not included. Workspace commands are capped by the remaining active time, but a
 model or guardrail request already in progress can exceed the overall deadline.
 
 ### Agent response guardrail
 
-Progress updates and final model responses are scanned for sensitive data and
+Progress updates and final model responses have known credential patterns redacted and are
 checked by the separate NeMo/Jev response policy before the graph stores or
 publishes their text. A failed or unavailable check withholds the response.
 Simple evidence warnings cover some claims about passed tests and file edits;
 they do not verify every claim. The 0.55 threshold is provisional, and the
-privacy scanner can incorrectly mask code. Provider model calls are not traced
+credential patterns can miss secrets. Provider model calls are not traced
 before this check; other trace data still needs privacy review.
 
 Set `OPENROUTER_API_KEY` and optionally `TYPESAFE_API_KEY` in the local `.env` file or in your environment. Environment variables take priority. Never commit the keys or paste them into a prompt. The default model is `openrouter/free`; optionally set `OPENROUTER_MODEL` to a specific free model ID ending in `:free`.
@@ -251,10 +255,10 @@ After entering the API token, select **Secure, searchable blog posts** from the 
 
 Submission freezes a separate Docker volume, runs visible tests without network access, and runs behavior checks from a separate checker container on an internal Docker network. The report shows correctness separately from AI-assisted process feedback. Visible tests are candidate-controlled and are identified as such. A test environment failure is reported as unavailable, not a failed solution. A repeated submission request ID refers to the same submission. If the API is interrupted, an unfinished submission is marked interrupted when the attempt reopens; create a new submission to retry.
 
-The first judge integration supports `MODEL_PROVIDER=nvidia` with `nvidia/nemotron-3-ultra-550b-a55b`. It uses a conservative 8,192-token window and NVIDIA's matching tokenizer to choose sequential batch sizes; the tokenizer is loaded from the local Hugging Face cache and is not downloaded automatically. Install the project dependencies and download the tokenizer once if needed:
+The Review Council uses the NVIDIA-hosted `nvidia/nemotron-3.5-bolt-e4b` model when `MODEL_PROVIDER=nvidia`. This is separate from `NVIDIA_MODEL`, which continues to select the coding and report model. The council uses the matching tokenizer and downloads only that file on its first run if it is not cached. To prepare the cache manually:
 
 ```powershell
-python -c "from huggingface_hub import hf_hub_download; hf_hub_download('nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4', 'tokenizer.json')"
+python -c "from huggingface_hub import hf_hub_download; hf_hub_download('nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16', 'tokenizer.json')"
 ```
 
 The judge sends the challenge, example reference patch, submitted code diff, selected chat events and behavior outcomes to NVIDIA. Judge tracing is disabled to avoid sending the reference to LangSmith. A missing tokenizer, unsupported model, invalid response or provider error leaves process feedback unavailable; correctness results remain available. Token statistics show only provider-reported usage and can be partial. Tool output and terminal activity are not completely captured, and the report cannot reliably attribute every line to the user or agent.

@@ -31,12 +31,41 @@ def test_unknown_usage_is_unavailable_and_duplicate_finished_events_do_not_incre
 def test_timeline_keeps_user_and_tool_evidence_ids_without_unrelated_events():
     from coding_agent.submission_evidence import make_timeline
     rows = [{'id': 3, 'event': {'type': 'prompt', 'message': 'Find the bug'}},
-            {'id': 4, 'event': {'type': 'tool_finished', 'name': 'run_tests', 'status': 'error', 'result': 'failed'}},
+            {'id': 4, 'event': {'type': 'tool_finished', 'name': 'run_tests', 'status': 'error', 'result': 'large tool output'}},
             {'id': 5, 'event': {'type': 'model_call', 'usage': None}}]
     timeline = make_timeline(rows)
     assert [event['id'] for event in timeline] == ['chat:3', 'chat:4']
     assert 'Find the bug' in timeline[0]['text']
-    assert 'failed' in timeline[1]['text']
+    assert 'error' in timeline[1]['text']
+    assert 'large tool output' not in timeline[1]['text']
+
+
+def test_timeline_keeps_tool_inputs_approval_and_agent_messages():
+    from coding_agent.submission_evidence import make_timeline
+    rows = [
+        {'id': 1, 'chat_id': 'chat', 'turn_id': 'turn', 'event': {'type': 'prompt', 'message': 'Fix the bug'}},
+        {'id': 2, 'chat_id': 'chat', 'turn_id': 'turn', 'event': {'type': 'tool_started', 'name': 'read_file', 'call_id': 'c', 'args': {'path': 'app.py'}}},
+        {'id': 3, 'chat_id': 'chat', 'turn_id': 'turn', 'event': {'type': 'approval_resolved', 'call_id': 'c', 'approved': True}},
+        {'id': 4, 'event': {'type': 'answer', 'message': 'long agent response'}},
+    ]
+    result = make_timeline(rows)
+    assert [item['id'] for item in result] == ['chat:1', 'chat:2', 'chat:3', 'chat:4']
+    assert 'app.py' in result[1]['text'] and 'args' in result[1]['text']
+    assert 'approved' in result[2]['text']
+    assert 'long agent response' in result[3]['text']
+    assert result[0]['turn_id'] == result[1]['turn_id']
+
+
+def test_per_turn_statistics_use_only_recorded_events():
+    from coding_agent.submission_evidence import make_turn_statistics
+    rows = [
+        {'id': 1, 'event': {'type': 'prompt_accepted', 'chat_id': 'c', 'turn_id': 't'}},
+        {'id': 2, 'event': {'type': 'tool_started', 'name': 'read_file', 'chat_id': 'c', 'turn_id': 't'}},
+        {'id': 3, 'event': {'type': 'model_call', 'usage': None, 'chat_id': 'c', 'turn_id': 't'}},
+    ]
+    stats = make_turn_statistics(rows)
+    assert len(stats) == 1 and stats[0]['turn_id'] == 'c:t'
+    assert 'read_file' in stats[0]['text'] and 'unavailable' in stats[0]['text']
 
 
 def test_editor_saves_are_attributed_without_fabricating_chat_order():

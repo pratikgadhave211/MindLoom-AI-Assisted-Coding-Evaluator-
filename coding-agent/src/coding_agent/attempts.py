@@ -15,6 +15,7 @@ from .container_workspace import start_workspace, stop_workspace, resume_workspa
 from .memory import open_memory, get_workspace, get_challenge, save_workspace, ensure_original_chat, append_chat_event, record_evidence, get_evidence
 from .runtime.sanity import check_prompt
 from .safety.privacy import protect_prompt
+from .safety.pii_analyzer import analyze_user_prompt
 from .safety.secret_store import SecretStore
 from .runtime.tracing import record_privacy_scan
 from .runtime.diagnostics import log_error
@@ -169,7 +170,7 @@ class AttemptManager:
         # Scanning can take time; do not hold the manager lock for other users.
         secrets_for_turn = SecretStore()
         try:
-            protected_prompt, masked_count = protect_prompt(prompt, secret_store=secrets_for_turn)
+            protected_prompt, masked_count = protect_prompt(prompt, detector=analyze_user_prompt, secret_store=secrets_for_turn)
         except RuntimeError:
             record_privacy_scan(attempt["config"], 0, "failed")
             raise
@@ -252,6 +253,12 @@ class AttemptManager:
             attempt["turns"][turn_id] = turn
 
         def worker():
+            from .turn_diff import capture_workspace, compare_files
+            before = None
+            try:
+                before = capture_workspace(attempt['workspace'])
+            except Exception as error:
+                log_error('turn diff capture error', error)
             attempt["workspace"].secret_store = secrets_for_turn
             attempt["workspace"].approval_handler = turn.request_approval
             turn.publish({"type": "turn_started"})
@@ -273,6 +280,17 @@ class AttemptManager:
                 log_error('turn error', error)
                 turn.publish({"type": "error", "message": "The agent turn failed. Check the server logs and workspace."})
             finally:
+                try:
+                    if before is None:
+                        raise ValueError('Before state unavailable')
+                    changes = compare_files(before, capture_workspace(attempt['workspace']))
+                    if sum(len(item['diff'].encode('utf-8')) for item in changes) > 200000:
+                        raise ValueError('Turn diff exceeds size limit')
+                    if changes:
+                        turn.publish({'type': 'files_changed', 'files': changes})
+                except Exception as error:
+                    log_error('turn diff error', error)
+                    turn.publish({'type': 'files_changed', 'files': [], 'error': 'Changes during this turn could not be calculated.'})
                 secrets_for_turn.clear()
                 attempt["workspace"].secret_store = None
                 attempt["workspace"].approval_handler = None
@@ -383,10 +401,8 @@ class AttemptManager:
                     message = {'role': 'tool', 'content': f"{event.get('name', 'tool')} requested"}
                 elif event['type'] == 'tool_finished':
                     message = {'role': 'tool', 'content': f"{event.get('name', 'tool')}: {event.get('status', 'recorded')}"}
-                elif event['type'] == 'usage_update':
-                    cost = event.get('estimated_model_usd')
-                    displayed = f"${cost:.6f}" if isinstance(cost, (int, float)) else 'unavailable'
-                    message = {'role': 'progress', 'content': f"Model calls: {event.get('model_calls')}. Estimated model cost: {displayed}."}
+                elif event['type'] == 'files_changed':
+                    message = {'role': 'files_changed', 'files': event.get('files', []), 'error': event.get('error')}
                 if message:
                     if event.get('id') is not None:
                         message['event_key'] = f"{row['turn_id']}:{event['id']}"

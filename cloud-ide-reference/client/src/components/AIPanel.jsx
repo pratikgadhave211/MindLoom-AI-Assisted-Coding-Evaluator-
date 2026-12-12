@@ -2,6 +2,28 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createWorkspaceApi } from '../workspaceApi';
 import { appendTimelineEvent, streamTurn } from '../agentStream';
 import ChallengePanel from './ChallengePanel';
+import './agent-chat.css';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+
+// Keep commentary in the conversation and collect tool events per user turn.
+function groupActivity(messages) {
+  const groups = [];
+  let activity = null;
+  for (const message of messages) {
+    if (message.role === 'user') activity = null;
+    if (message.role === 'tool') {
+      if (!activity) {
+        activity = { role: 'activity', events: [] };
+        groups.push(activity);
+      }
+      activity.events.push(message.content);
+    } else {
+      groups.push(message);
+    }
+  }
+  return groups;
+}
 
 export default function AIPanel({ token, attempt, canStart, onRunningChange, onFinish, unsavedChanges, question }) {
   const [chats, setChats] = useState([]);
@@ -63,14 +85,16 @@ export default function AIPanel({ token, attempt, canStart, onRunningChange, onF
     }
   }
 
-  return <aside className="w-80 shrink-0 flex flex-col bg-ide-sidebar border-l border-ide-border">
+  return <aside className="agent-panel w-full h-full min-w-0 flex flex-col bg-ide-sidebar border-l border-ide-border">
     <ChallengePanel question={question} />
     <section className="p-3 border-b border-ide-border space-y-2" aria-label="Experimental progress evaluation">
       <div className="flex justify-between items-center text-sm">
         <h2 className="font-semibold">Predictometer</h2>
         <span>{evaluation?.status === 'assessing' ? 'Assessing…' : evaluation?.score != null ? `${evaluation.score} / 100` : 'Not enough evidence'}</span>
       </div>
-      {evaluation?.score != null && <progress className="w-full" value={evaluation.score} max="100" aria-label="Experimental progress score" />}
+      {evaluation?.score != null && <progress className="predictometer-bar w-full" value={evaluation.score} max="100" aria-label="Experimental progress score" />}
+      <details className="predictometer-details">
+      <summary>Details</summary>
       <p className="text-xs text-ide-textMuted">Experimental progress signal, not a probability of success.</p>
       {evaluation && <>
         <p className="text-xs text-ide-textMuted">Prompts: {evaluation.prompt_count} / {evaluation.prompt_limit} (limit not enforced)</p>
@@ -79,6 +103,7 @@ export default function AIPanel({ token, attempt, canStart, onRunningChange, onF
         {evaluation.coverage_reasons?.includes('terminal_activity') && <p className="text-xs text-ide-textMuted">Some terminal activity may not be tracked.</p>}
         {evaluation.coverage_reasons?.includes('recording_incomplete') && <p className="text-xs text-ide-textMuted">Some activity could not be recorded.</p>}
       </>}
+      </details>
       {unsavedChanges && <p className="text-xs text-ide-textMuted">Save your changes to include them in the assessment.</p>}
       {evaluationError && <p role="status" className="text-xs text-ide-textMuted">Evaluation unavailable; retrying.</p>}
     </section>
@@ -284,13 +309,26 @@ function ChatConversation({ token, attempt, chat, canStart, onRunningChange, onB
     }
   }
 
+  const timeline = groupActivity(messages);
+  const lastActivity = timeline.reduce((last, message, index) => message.role === 'activity' ? index : last, -1);
+
   return (
     <>
-      <div className="flex-1 overflow-auto p-3 space-y-3" aria-live="polite">
-        {messages.map((message, index) => <div key={index} className="text-sm whitespace-pre-wrap break-words">
-          <strong>{message.role === 'user' ? 'You' : message.role === 'tool' ? 'Tool' : message.role === 'error' ? 'Error' : 'Agent'}: </strong>{message.content}
+      <div className="agent-conversation flex-1 overflow-auto" aria-live="polite">
+        {timeline.map((message, index) => message.role === 'activity' ? <details key={index} className="agent-activity">
+          <summary><span>{running && index === lastActivity ? 'Working' : 'View activity'} <span aria-hidden="true">›</span><small className="agent-activity-latest">{message.events[message.events.length - 1]}</small></span><small>{message.events.length} events</small></summary>
+          <ol>{message.events.map((event, eventIndex) => <li key={eventIndex}>{event}</li>)}</ol>
+        </details> : message.role === 'files_changed' ? <div key={index} className="agent-files text-sm border border-ide-border rounded p-3 space-y-2">
+          <strong>Changes during this turn</strong>
+          {message.error && <p>{message.error}</p>}
+          {message.files?.map(file => <details key={file.path}>
+            <summary className="cursor-pointer">{file.path} <span className="text-green-400">+{file.added}</span> <span className="text-red-400">-{file.removed}</span></summary>
+            <pre className="whitespace-pre-wrap break-all mt-2">{file.diff}</pre>
+          </details>)}
+        </div> : <div key={index} className={`agent-message agent-message--${message.role}`}>
+          {message.role === 'user' ? message.content : <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content || ''}</ReactMarkdown>}
         </div>)}
-        {approval && <div className="text-sm border border-ide-border rounded p-3 space-y-2">
+        {approval && <div className="agent-approval text-sm border border-ide-border rounded p-3 space-y-2">
           <strong>Agent requests approval</strong>
           <p>{approval.reason}</p>
           {approval.kind !== 'continuation' && <><p>Tool: {approval.name}</p>
@@ -305,7 +343,7 @@ function ChatConversation({ token, attempt, chat, canStart, onRunningChange, onB
         {pending && error && <button className="underline text-sm" onClick={() => submitRequest(pending)}>Retry request</button>}
         {running && turn && error && <button className="underline text-sm" onClick={() => watch(turn)}>Reconnect to progress</button>}
       </div>
-      <form onSubmit={send} className="p-3 border-t border-ide-border space-y-2">
+      <form onSubmit={send} className="agent-composer p-3 border-t border-ide-border space-y-2">
         <textarea aria-label="Agent prompt" value={prompt} onChange={event => setPrompt(event.target.value)}
           className="w-full p-2 bg-ide-bg border border-ide-border rounded text-sm" placeholder="Ask the agent about this project..." />
         <button disabled={loading || running || !prompt.trim()} className="px-3 py-1 rounded bg-ide-accent text-ide-bg disabled:opacity-50">Send</button>

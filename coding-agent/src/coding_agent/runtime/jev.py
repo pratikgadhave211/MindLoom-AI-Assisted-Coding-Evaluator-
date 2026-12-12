@@ -2,12 +2,16 @@ import httpx
 from pathlib import Path
 
 
-def check_response_safety(context, api_key):
+def check_response_safety(context, api_key, policy=None):
     """Ask Jev to assess a protected response against the response policy."""
-    policy = (Path(__file__).resolve().parents[3] / "guardrails" / "response_output_policy.txt").read_text(encoding="utf-8")
+    policies = {"code", "collaboration", "verification", "compactor", "report"}
+    if policy is not None and policy not in policies:
+        raise ValueError("Unknown response policy.")
+    name = f"evaluation_{policy}_policy.txt" if policy else "response_output_policy.txt"
+    policy_text = (Path(__file__).resolve().parents[3] / "guardrails" / name).read_text(encoding="utf-8")
     response = httpx.post("https://api.typesafe.ai/v1/systemone", headers={"Authorization": f"Bearer {api_key}"},
                           json={"model": "jev-latest", "state": context,
-                                "questions": {"response_risk": {"type": "noul", "instructions": policy}}}, timeout=15.0)
+                                "questions": {"response_risk": {"type": "noul", "instructions": policy_text}}}, timeout=15.0)
     response.raise_for_status()
     score = response.json().get("answers", {}).get("response_risk", {}).get("noul")
     if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 1:

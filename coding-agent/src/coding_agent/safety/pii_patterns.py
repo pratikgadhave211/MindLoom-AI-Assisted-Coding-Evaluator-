@@ -3,7 +3,7 @@
 import re
 
 EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-SECRET = re.compile(r"\b(?:sk-or-v1-|lsv2_|gsk_|nvapi-|apikey_)[A-Za-z0-9_-]{16,}")
+SECRET = re.compile(r"\b(?:(?:sk-or-v1-|sk-proj-|lsv2_|gsk_|nvapi-|apikey_|ghp_|gho_|github_pat_)[A-Za-z0-9_-]{16,}|AKIA[A-Z0-9]{16})(?![A-Za-z0-9_-])")
 
 
 def find_patterns(text):

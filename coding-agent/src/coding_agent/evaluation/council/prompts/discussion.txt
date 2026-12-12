@@ -1,0 +1,1 @@
+Review the shared blackboard and the other experts' findings. Check important disagreements and unsupported claims against the supplied evidence. Revise your own findings only when justified, cite supporting IDs, and preserve unresolved disagreement when the evidence does not settle it. Return your updated findings in plain text without repeating unnecessary details.

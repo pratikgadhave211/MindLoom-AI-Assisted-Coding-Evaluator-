@@ -141,6 +141,10 @@ def edit_file(workspace: Path, path: str, old_text: str, new_text: str) -> str:
         before = data.decode("utf-8")
     except UnicodeDecodeError:
         raise ValueError("File is not valid UTF-8 text.") from None
+    # Match the file's line endings before checking for an exact, unique match.
+    old_text = old_text.replace("\r\n", "\n")
+    if "\r\n" in before:
+        old_text = old_text.replace("\n", "\r\n")
     if before.count(old_text) != 1:
         raise ValueError("Old text must match exactly once.")
     if "\r\n" in before:

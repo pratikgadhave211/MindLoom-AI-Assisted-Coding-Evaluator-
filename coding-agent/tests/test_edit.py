@@ -25,3 +25,12 @@ def test_edit_rejects_paths_outside_workspace(tmp_path):
 
     with pytest.raises(ValueError):
         edit_file.invoke({"workspace": tmp_path, "path": "../secret", "old_text": "a", "new_text": "b"})
+
+
+def test_edit_matches_lf_input_in_crlf_file_and_preserves_line_endings(tmp_path):
+    from coding_agent.workspace import edit_file
+
+    file = tmp_path / "app.py"
+    file.write_bytes(b"one\r\ntwo\r\nthree\r\n")
+    edit_file.invoke({"workspace": tmp_path, "path": "app.py", "old_text": "one\ntwo", "new_text": "first\nsecond"})
+    assert file.read_bytes() == b"first\r\nsecond\r\nthree\r\n"
